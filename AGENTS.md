@@ -62,6 +62,7 @@ for f in web/*.js; do node --check "$f"; done
 - Mic frames: raw 16 kHz mono Int16 PCM. VAD state is per connection (`VoiceSession`); the recognizer is shared.
 - Interrupting Sora hands-free takes `voice.barge_in_debounce_ms` of continuous speech.
 - Synthesized audio never touches the disk or a host audio device. Everything spoken goes through the TTS queue, cues included, so order is preserved.
+- `emotions.json` holds placeholder transcripts. Real ones for your clips go in `models/voice/refs/refs.json` (git-ignored): voice licences often forbid sharing them.
 - GSV: use the sync `infer_stream` and close it to cancel; the async version keeps generating.
 
 ## Avatar

@@ -29,8 +29,13 @@ def load_config() -> Dict[str, Any]:
     return yaml.safe_load(resolve(os.environ.get("SORA_CONFIG", "config.yaml")).read_text(encoding="utf-8"))
 
 
-def load_emotions(path: str = "emotions.json") -> Dict[str, Dict[str, Any]]:
-    return json.loads(resolve(path).read_text(encoding="utf-8"))
+def load_emotions(path: str = "emotions.json", refs: str = "models/voice/refs/refs.json") -> Dict[str, Dict[str, Any]]:
+    """The emotion map. Transcripts of your own voice clips come from `refs`, which stays out of git."""
+    emotions = json.loads(resolve(path).read_text(encoding="utf-8"))
+    if resolve(refs).is_file():
+        for name, own in json.loads(resolve(refs).read_text(encoding="utf-8")).items():
+            emotions[name].update(own)
+    return emotions
 
 
 def resolve(path: str) -> Path:

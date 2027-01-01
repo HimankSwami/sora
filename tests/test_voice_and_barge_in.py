@@ -772,3 +772,14 @@ def test_mid_stream_barge_in_over_ws(voice_client):
 def test_browser_scripts(script):
     result = subprocess.run(["node", f"tests/{script}"], cwd=ROOT, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def test_local_transcripts_override_the_shared_ones(tmp_path):
+    from sora.config import load_emotions
+    refs = tmp_path / "refs.json"
+    shared = load_emotions(refs=str(refs))  # no such file yet
+    assert shared["neutral"]["gsv_ref_text"] == "I am standing by to assist with your work."
+    refs.write_text(json.dumps({"neutral": {"gsv_ref_text": "mine", "gsv_ref_lang": "ja"}}))
+    merged = load_emotions(refs=str(refs))
+    assert (merged["neutral"]["gsv_ref_text"], merged["neutral"]["gsv_ref_lang"]) == ("mine", "ja")
+    assert merged["neutral"]["vrma_clip"] == "idle" and merged["sad"] == shared["sad"]
