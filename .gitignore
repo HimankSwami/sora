@@ -1,0 +1,11 @@
+.env
+data/*
+!data/.gitkeep
+models/*
+!models/.gitkeep
+knowledge/*
+!knowledge/.gitkeep
+__pycache__/
+.pytest_cache/
+*.pyc
+.venv/

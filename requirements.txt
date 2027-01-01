@@ -1,0 +1,17 @@
+fastapi
+uvicorn[standard]
+httpx
+pyyaml
+psutil
+nvidia-ml-py
+python-dotenv
+python-multipart
+chromadb
+fastembed
+pymupdf
+python-docx
+tavily-python
+ddgs
+trafilatura
+pytest
+pytest-asyncio

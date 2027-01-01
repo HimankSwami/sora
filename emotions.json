@@ -1,0 +1,97 @@
+{
+  "neutral": {
+    "gsv_ref_audio": "models/voice/refs/neutral.wav",
+    "gsv_ref_text": "I am standing by to assist with your work.",
+    "gsv_ref_lang": "en",
+    "gsv_hot_cache": true,
+    "pocket_voice_state": "models/voice/pocket/neutral.safetensors",
+    "vrma_clip": "idle",
+    "vrm_expression": "neutral",
+    "weight": 1.0,
+    "loop": true
+  },
+  "happy2": {
+    "gsv_ref_audio": "models/voice/refs/happy.wav",
+    "gsv_ref_text": "That is wonderful progress, let's keep going!",
+    "gsv_ref_lang": "en",
+    "gsv_hot_cache": true,
+    "pocket_voice_state": "models/voice/pocket/happy.safetensors",
+    "vrma_clip": "joyful_nod",
+    "vrm_expression": "happy",
+    "weight": 0.85,
+    "loop": false
+  },
+  "curious1": {
+    "gsv_ref_audio": "models/voice/refs/curious.wav",
+    "gsv_ref_text": "What do you think happens if we change this variable?",
+    "gsv_ref_lang": "en",
+    "gsv_hot_cache": true,
+    "pocket_voice_state": "models/voice/pocket/curious.safetensors",
+    "vrma_clip": "head_tilt",
+    "vrm_expression": "surprised",
+    "weight": 0.6,
+    "loop": false
+  },
+  "thinking": {
+    "gsv_ref_audio": "models/voice/refs/thinking.wav",
+    "gsv_ref_text": "Let me inspect the traces and figure this out.",
+    "gsv_ref_lang": "en",
+    "gsv_hot_cache": true,
+    "pocket_voice_state": "models/voice/pocket/thinking.safetensors",
+    "vrma_clip": "thinking_look_away",
+    "vrm_expression": "neutral",
+    "weight": 0.5,
+    "loop": true
+  },
+  "teasing": {
+    "gsv_ref_audio": "models/voice/refs/teasing.wav",
+    "gsv_ref_text": "Oh, so now you want my help, do you?",
+    "gsv_ref_lang": "en",
+    "gsv_hot_cache": true,
+    "pocket_voice_state": "models/voice/pocket/teasing.safetensors",
+    "vrma_clip": "playful_lean",
+    "vrm_expression": "relaxed",
+    "weight": 0.7,
+    "loop": false
+  },
+  "surprised": {
+    "gsv_ref_audio": "models/voice/refs/surprised.wav",
+    "gsv_ref_text": "Wait, that actually worked on the first try?",
+    "gsv_ref_lang": "en",
+    "gsv_hot_cache": true,
+    "pocket_voice_state": "models/voice/pocket/surprised.safetensors",
+    "vrma_clip": "surprised_step_back",
+    "vrm_expression": "surprised",
+    "weight": 0.9,
+    "loop": false
+  },
+  "sad": {
+    "gsv_ref_audio": "models/voice/refs/sad.wav",
+    "gsv_ref_text": "I am sorry, that did not go the way we hoped.",
+    "gsv_ref_lang": "en",
+    "gsv_hot_cache": true,
+    "pocket_voice_state": "models/voice/pocket/sad.safetensors",
+    "vrma_clip": "head_down",
+    "vrm_expression": "sad",
+    "weight": 0.7,
+    "loop": false
+  },
+  "annoyed": {
+    "gsv_ref_audio": "models/voice/refs/annoyed.wav",
+    "gsv_ref_text": "That same error again, really?",
+    "gsv_ref_lang": "en",
+    "gsv_hot_cache": true,
+    "pocket_voice_state": "models/voice/pocket/annoyed.safetensors",
+    "vrma_clip": "arms_crossed",
+    "vrm_expression": "angry",
+    "weight": 0.5,
+    "loop": false
+  },
+  "looking": {
+    "cue_audio": "assets/cues/looking.wav",
+    "vrma_clip": "looking",
+    "vrm_expression": "surprised",
+    "weight": 0.75,
+    "loop": true
+  }
+}

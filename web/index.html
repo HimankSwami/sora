@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sora</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <main class="chat">
+    <header>
+      <h1>Sora</h1>
+      <span id="brain" class="muted"></span>
+      <span id="connection" class="dot" role="status" aria-label="Connecting"></span>
+      <button id="clear" class="quiet" type="button">Clear chat</button>
+    </header>
+    <div id="log" class="log" aria-live="polite"></div>
+    <div class="caption">
+      <span id="emotion" class="badge">neutral</span>
+      <span id="subtitle"></span>
+    </div>
+    <form id="composer">
+      <textarea id="input" rows="2" maxlength="12000" placeholder="Message Sora" aria-label="Message"></textarea>
+      <div class="controls">
+        <div class="segmented" role="radiogroup" aria-label="Reasoning mode">
+          <label><input type="radio" name="think" value="auto" checked><span>Auto</span></label>
+          <label><input type="radio" name="think" value="fast"><span>Fast</span></label>
+          <label><input type="radio" name="think" value="think"><span>Think</span></label>
+        </div>
+        <button id="stop" class="quiet" type="button" disabled>Stop</button>
+        <button id="send" type="submit">Send</button>
+      </div>
+    </form>
+  </main>
+
+  <aside>
+    <section>
+      <h2>Resources</h2>
+      <div id="meters"></div>
+      <p id="vram-warning" class="warning" hidden></p>
+    </section>
+    <section>
+      <h2>Last turn</h2>
+      <dl id="timings"></dl>
+    </section>
+    <section>
+      <h2>Modules</h2>
+      <p id="module-error" class="warning" role="alert" hidden></p>
+      <ul id="modules"></ul>
+    </section>
+    <section>
+      <h2>Knowledge</h2>
+      <p id="rag-stats" class="muted"></p>
+      <div class="controls">
+        <label class="button quiet">Upload<input id="upload" type="file" accept=".txt,.md,.pdf,.docx,.py,.json,.csv" hidden></label>
+        <button id="sync" class="quiet" type="button">Sync folder</button>
+      </div>
+      <p id="rag-message" class="muted" role="status"></p>
+    </section>
+  </aside>
+  <script src="/static/app.js"></script>
+</body>
+</html>

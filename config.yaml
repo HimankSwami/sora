@@ -1,0 +1,126 @@
+# Single source of truth for Sora. API keys live only in .env.
+system:
+  vram_budget_mb: 5200
+  host: "127.0.0.1"
+  port: 8000
+  db_path: "data/sora.db"
+  chroma_path: "data/chroma_db"
+  knowledge_path: "knowledge"
+  history_turns: 10
+
+backends:
+  llm_backend: "brain_ollama"      # brain_ollama | brain_llamacpp | brain_nim
+  stt_backend: "none"              # Batch B: sensevoice_cpu
+  tts_backend: "none"              # Batch B: pocket_tts_cpu | gsv_tts_lite
+  avatar_frontend: "headless"      # Batch C: three_vrm
+
+ollama:
+  base_url: "http://127.0.0.1:11434"
+  model: "qwen3.5:4b"
+  num_ctx: 8192
+  keep_alive: -1
+  preload: true                    # load weights at startup so the first turn is fast
+  sampling: &sampling
+    temperature_chat: 0.7
+    temperature_tool: 0.2
+    top_p: 0.9
+    top_k: 20
+    presence_penalty_chat: 0.4
+    presence_penalty_tool: 0.0
+
+llama_server:
+  base_url: "http://127.0.0.1:8081/v1"
+  model: "Qwen3.5-4B"
+  mmproj_offload: false            # start llama-server with --no-mmproj-offload
+  image_max_tokens: 768
+  max_image_tokens_cap: 1024
+  reasoning_format: "deepseek"
+  sampling: *sampling
+
+nim:
+  base_url: "https://integrate.api.nvidia.com/v1"
+  model: "meta/llama-3.3-70b-instruct"
+  api_key_env: "NVIDIA_API_KEY"
+  max_retries: 3
+  supports_thinking: false         # true only for models that accept enable_thinking
+  supports_vision: false
+  sampling: *sampling
+
+rag:
+  embed_model: "BAAI/bge-small-en-v1.5"
+  embed_cache_dir: "models/fastembed"
+  distance_threshold: 0.45
+  top_k: 4
+
+voice:                             # consumed from Batch B onwards
+  vad_mode: "hands_free"
+  barge_in_debounce_ms: 250
+  emotions_file: "emotions.json"
+  sample_rate: 24000
+
+tools:
+  max_active_tools: 7
+  max_iterations: 4
+
+modules:
+  session_store: true
+  rag_engine: true
+  persona: true
+  brain_ollama: true
+  brain_llamacpp: false
+  brain_nim: false
+  clause_parser: true
+  memory_worker: true
+  telemetry: true
+  system_telemetry: true
+  desktop_actions:
+    enabled: true
+    device: "cpu"
+    vram_mb: 0
+    requires_x11: true
+    yt_dlp_timeout_sec: 6
+    local_cmd_timeout_sec: 2
+    allowed_sites:
+      youtube: "https://www.youtube.com/results?search_query={q}"
+      google: "https://www.google.com/search?q={q}"
+      github: "https://github.com/search?q={q}"
+      reddit: "https://www.reddit.com/search/?q={q}"
+    allowed_apps:
+      browser: ["firefox"]
+      vscode: ["code"]
+      terminal: ["gnome-terminal"]
+      files: ["nemo"]
+  screen_vision:                   # Batch C; no implementation registered yet
+    enabled: false
+    device: "cpu"
+    vram_mb: 0
+    max_width: 1280
+    max_height: 720
+    jpeg_quality: 80
+    image_max_tokens: 768
+    strip_after_turn: true
+    filler_cue_audio: "assets/cues/looking.wav"
+    vrm_state: "looking"
+  web_search:
+    enabled: true
+    device: "cpu"
+    vram_mb: 0
+    primary_provider: "tavily"
+    fallback_provider: "local_ddgs"
+    tavily:
+      auto_parameters: false
+      quick_depth: "basic"
+      deep_depth: "advanced"
+      quick_max_results: 3
+      deep_max_results: 5
+      quick_chunks_per_source: 2
+      deep_chunks_per_source: 3
+      timeout_sec: 5
+    local_fallback:
+      reader: "trafilatura"
+      js_fallback_crawler: false
+      fetch_timeout_sec: 5
+    max_context_tokens: 1600
+    ephemeral_cache_ttl_min: 30
+    durable_knowledge_ttl_days: 30
+    filler_cue_audio: "assets/cues/checking.wav"
