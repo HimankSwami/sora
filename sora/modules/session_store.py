@@ -71,14 +71,15 @@ class SessionStore(BaseModule):
     # --- pipeline ---
     async def execute(self, packet: TurnPacket) -> TurnPacket:
         rows = self.db.execute(
-            "SELECT role, content FROM turns WHERE session_id = ? ORDER BY id DESC LIMIT ?",
+            "SELECT role, content, metadata_json FROM turns WHERE session_id = ? ORDER BY id DESC LIMIT ?",
             (packet.session_id, self.history_turns * 2)).fetchall()
         history, used = [], 0
         for row in rows:
             used += len(row["content"])
             if used > HISTORY_CHARS:
                 break
-            history.append({"role": row["role"], "content": row["content"]})
+            mark = " [interrupted]" if json.loads(row["metadata_json"]).get("interrupted") else ""
+            history.append({"role": row["role"], "content": row["content"] + mark})
         history.reverse()
         while history and history[0]["role"] != "user":
             history.pop(0)
@@ -92,15 +93,20 @@ class SessionStore(BaseModule):
         return packet
 
     async def background(self, packet: TurnPacket) -> None:
+        """Write the turn. Called again after a late barge-in, so it replaces earlier rows."""
         # No await before commit: the next turn must already see this one.
         user = " ".join(filter(None, [packet.image_placeholder_text, packet.user_text.strip()]))
         now = time.time()
         rows = [(packet.session_id, packet.turn_id, "user", user, "{}", now)]
         reply = clean_text(packet.response_text)
         if reply:
-            meta = json.dumps({"emotions": packet.detected_emotions})
-            rows.append((packet.session_id, packet.turn_id, "assistant", reply, meta, now))
+            meta = {"emotions": packet.detected_emotions, **({"interrupted": True} if packet.interrupted else {})}
+            rows.append((packet.session_id, packet.turn_id, "assistant", reply, json.dumps(meta), now))
+        elif packet.interrupted:
+            rows = []  # cut off before anything was heard
         with self.db:
+            self.db.execute("DELETE FROM turns WHERE session_id = ? AND turn_id = ?",
+                            (packet.session_id, packet.turn_id))
             self.db.executemany("INSERT INTO turns (session_id, turn_id, role, content, metadata_json, created_at) "
                                 "VALUES (?,?,?,?,?,?)", rows)
 

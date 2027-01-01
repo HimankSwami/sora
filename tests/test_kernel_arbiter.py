@@ -336,3 +336,11 @@ async def test_nim_backs_off_on_429(config, monkeypatch):
     out = [d async for d in brain.stream_chat([{"role": "user", "content": "x"}], [], False, {"top_k": 20})]
     await brain.unload()
     assert out[0].text == "ok" and waits == [0.5, 1.0]
+
+
+async def test_drain_returns_when_background_has_just_finished(registry, packet):
+    pipeline = PipelineOrchestrator(registry)
+    await pipeline.run(packet)
+    await asyncio.sleep(0)  # the task is done, but its cleanup callback has not run yet
+    await asyncio.wait_for(pipeline.drain(), 1)
+    assert not pipeline._background

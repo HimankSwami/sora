@@ -5,6 +5,9 @@ from typing import List, Tuple
 OPEN, CLOSE = "<think>", "</think>"
 TAG_OPEN, TAG_CLOSE = "【", "】"
 TAG_LIMIT = 16
+EMOTION_TAGS = ("neutral", "happy2", "curious1", "thinking", "teasing", "surprised", "sad", "annoyed")
+# Small models sometimes write a tag in ASCII brackets, or echo the marker added to cut-off history.
+SQUARE = {f"[{tag}]": tag for tag in EMOTION_TAGS} | {"[interrupted]": ""}
 
 Segment = Tuple[str, str]  # ("text" | "think" | "tag", value)
 
@@ -62,10 +65,11 @@ class StreamFilter:
                 self._thinking, self._removed = False, True
                 continue
 
-            markers = (OPEN, CLOSE) + ((TAG_OPEN,) if self.tags else ())
+            literals = (OPEN, CLOSE) + (tuple(SQUARE) if self.tags else ())
+            markers = literals + ((TAG_OPEN,) if self.tags else ())
             found = [(i, m) for m in markers if (i := self._buf.find(m)) >= 0]
             if not found:
-                keep = _held_suffix(self._buf, (OPEN, CLOSE))
+                keep = _held_suffix(self._buf, literals)
                 cut = len(self._buf) - keep
                 self._text(out, self._buf[:cut])
                 self._buf = self._buf[cut:]
@@ -74,6 +78,12 @@ class StreamFilter:
             index, marker = min(found)
             self._text(out, self._buf[:index])
             self._buf = self._buf[index:]
+            if marker in SQUARE:
+                self._buf = self._buf[len(marker):]
+                self._removed = True
+                if SQUARE[marker]:
+                    out.append(("tag", SQUARE[marker]))
+                continue
             if marker != TAG_OPEN:
                 self._buf = self._buf[len(marker):]
                 self._thinking, self._removed = marker == OPEN, True

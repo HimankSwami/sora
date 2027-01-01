@@ -11,6 +11,11 @@ from sora.tools.registry import ToolRegistry, ToolSpec, error
 
 SINK = "@DEFAULT_SINK@"
 CLIPBOARD_LIMIT = 2000
+# play_top: what yt-dlp looks up ({q} = raw query, {url_q} = URL-encoded) and the page that plays the result.
+PLAYERS = {
+    "youtube": ("ytsearch1:{q}", "https://www.youtube.com/watch?v="),
+    "youtube_music": ("https://music.youtube.com/search?q={url_q}#songs", "https://music.youtube.com/watch?v="),
+}
 FOLDER_APPS = ("files", "vscode")  # apps that may be given a folder
 
 
@@ -32,13 +37,14 @@ class DesktopActions(BaseModule):
     def specs(self) -> List[ToolSpec]:
         text = {"type": "string"}
         return [
-            ToolSpec("web_action", "Open a site, search it, or play the top YouTube result in the browser.",
+            ToolSpec("web_action", "Open a site, search it, or play a song or video on YouTube Music or YouTube.",
                      {"site": {**text, "description": f"One of: {', '.join(self.sites)}"},
-                      "mode": _enum(["open", "search", "play_top"], "open (default), search, or play_top (YouTube only)"),
+                      "mode": _enum(["open", "search", "play_top"], "open (default); search when asked to search or find, shows results without playing; "
+                                    "play_top only when asked to play"),
                       "query": {**text, "description": "Search text for search and play_top"}},
                      self.web_action, ("site",), lambda a: a.get("mode") == "play_top", priority=2),
-            ToolSpec("media_control", "Control the current media player.",
-                     {"action": _enum(["play_pause", "next", "prev", "status"], "Playback action")},
+            ToolSpec("media_control", "Pause, resume or skip the music or video that is playing, or say what is playing.",
+                     {"action": _enum(["play_pause", "next", "prev", "status"], "play_pause both pauses and resumes")},
                      self.media_control, ("action",), priority=2),
             ToolSpec("launch_app", "Launch an application, optionally on a folder.",
                      {"app_key": {**text, "description": f"One of: {', '.join(self.apps)}"},
@@ -100,14 +106,16 @@ class DesktopActions(BaseModule):
         elif mode == "search":
             url = template.replace("{q}", quote_plus(query))
         else:
-            if site != "youtube":
-                return error("UNSUPPORTED", "play_top works only with youtube.")
-            ok, out = await self._run("yt-dlp", "--flat-playlist", "--skip-download", "--print", "%(id)s\t%(title)s",
-                                      f"ytsearch1:{query}", timeout=self.settings["yt_dlp_timeout_sec"])
+            if site not in PLAYERS:
+                return error("UNSUPPORTED", f"play_top works only with {' and '.join(PLAYERS)}.")
+            lookup, player = PLAYERS[site]
+            ok, out = await self._run("yt-dlp", "--flat-playlist", "--skip-download", "--playlist-items", "1",
+                                      "--print", "%(id)s\t%(title)s", lookup.format(q=query, url_q=quote_plus(query)),
+                                      timeout=self.settings["yt_dlp_timeout_sec"])
             video, _, title = out.partition("\t")
             if not ok or not re.fullmatch(r"[\w-]{11}", video):
                 return error("LOOKUP_FAILED", "Could not find a video for that query.", detail=out[:200])
-            url = f"https://www.youtube.com/watch?v={video}"
+            url = player + video
             self._spawn("xdg-open", url)
             return {"ok": True, "url": url, "title": title}
         self._spawn("xdg-open", url)
@@ -123,7 +131,7 @@ class DesktopActions(BaseModule):
         key, raw = args["app_key"], args.get("path")
         command = self.apps.get(key)
         if not command:
-            return error("APP_NOT_ALLOWED", "That app is not on the allowlist.", allowed=list(self.apps))
+            return error("APP_NOT_ALLOWED", "That app is not on the allowlist. Tell the user; do not open something else instead.", allowed=list(self.apps))
         if raw:
             if key not in FOLDER_APPS:
                 return error("UNSUPPORTED", f"{key} does not take a folder.")

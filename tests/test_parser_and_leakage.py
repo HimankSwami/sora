@@ -58,6 +58,15 @@ async def test_unknown_tag_falls_back_to_neutral(emotions, packet, events, tag):
     assert next(e for e in events if e["type"] == "avatar_action")["clip"] == "idle"
 
 
+@pytest.mark.parametrize("split", [1, 4, 99])
+async def test_square_bracket_tags_do_not_leak(emotions, packet, events, split):
+    text = "Nice. [curious1] And you? See items[0] and [docs](x). [interrupted]"
+    await parse(emotions, packet, [text[i:i + split] for i in range(0, len(text), split)])
+    assert "".join(texts(events, "token_delta")) == "Nice. And you? See items[0] and [docs](x). "
+    assert packet.detected_emotions == ["neutral", "curious1"]
+    assert packet.response_text == "Nice. And you? See items[0] and [docs](x)."
+
+
 async def test_fully_bracketed_reply_is_shown(emotions, packet, events):
     await parse(emotions, packet, ["【rea", "dy】"])
     assert texts(events, "token_delta") == texts(events, "subtitle_chunk") == ["ready"]
@@ -83,6 +92,11 @@ async def test_clause_boundaries(emotions, packet, events):
         "Version 3.14 of app.py works, really, it does!", "Bye"]
 
 
+async def test_list_numbers_stay_with_their_item(emotions, packet, events):
+    await parse(emotions, packet, list("Two facts:\n\n1. It is far.\n2. It was 1990. Done."))
+    assert texts(events, "subtitle_chunk") == ["Two facts:", "1. It is far.", "2. It was 1990.", "Done."]
+
+
 async def test_abort_wipes_partial_tag(emotions, packet, events):
     parser = ClauseParser(emotions)
     await parser.feed(packet, "Hello 【hap")
@@ -102,7 +116,9 @@ def test_code_survives_cleaning_but_not_speech():
 
 
 def test_emotions_file(emotions):
+    from sora.kernel.text import EMOTION_TAGS
     core = {"neutral", "happy2", "curious1", "thinking", "teasing", "surprised", "sad", "annoyed"}
+    assert core == set(EMOTION_TAGS)
     assert set(emotions) == core | {"looking"}
     valid = {"neutral", "happy", "angry", "sad", "relaxed", "surprised"}
     assert {e["vrm_expression"] for e in emotions.values()} <= valid
@@ -201,6 +217,7 @@ async def test_parser_stays_open_across_tool_iterations(config, tools, store, em
     kinds = [e["type"] for e in events]
     assert kinds.count("turn_done") == 1 and kinds[-1] == "turn_done"
     assert texts(events, "subtitle_chunk") == ["Let me check that", "Found it."]
+    assert [e["emotion"] for e in events if e["type"] == "subtitle_chunk"] == ["curious1", "happy2"]
     assert packet.detected_emotions == ["curious1", "happy2"]
     assert store.session("s1")[1]["content"] == "Let me check that\n\nFound it."
 

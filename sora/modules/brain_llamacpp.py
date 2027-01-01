@@ -14,7 +14,7 @@ class BrainLlamaCpp(OpenAICompatBackend):
     device = Device.GPU
     est_vram_mb = 3900
     est_ram_mb = 700
-    local_gpu = True
+    exclusive_group = "local_brain"
 
     async def supports_vision(self) -> bool:
         if not self._client:

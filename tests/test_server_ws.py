@@ -168,7 +168,7 @@ def test_cancel_mid_stream(client, ollama, kind):
         say(ws, "long story")
         turn = until(ws, "token_delta")[0]["turn_id"]
         ws.send_json({"type": kind, "turn_id": turn + 99})  # stale id: ignored
-        until(ws, "token_delta")
+        until(ws, "subtitle_chunk")
         start = time.perf_counter()
         ws.send_json({"type": kind, "turn_id": turn})
         tail = until(ws, "cancelled")
@@ -178,8 +178,10 @@ def test_cancel_mid_stream(client, ollama, kind):
         events = until(ws, "turn_done")
         assert all(e["turn_id"] == turn + 1 for e in events)
         assert "".join(e["text"] for e in events if e["type"] == "token_delta") == "Hi there."
-    assert [t["content"] for t in client.get("/api/sessions/s1").json()["turns"]] == ["hello", "Hi there."]
-    assert "ghost" not in json.dumps(ollama.requests[-1])
+    turns = client.get("/api/sessions/s1").json()["turns"]
+    assert [t["content"] for t in turns] == ["long story", "ghost", "hello", "Hi there."]  # only the delivered clause
+    assert turns[1]["metadata"]["interrupted"] is True
+    assert ollama.requests[-1]["messages"][2] == {"role": "assistant", "content": "ghost [interrupted]"}
 
 
 def test_new_chat_replaces_running_turn(client):

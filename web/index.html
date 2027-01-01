@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sora</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -11,13 +12,17 @@
     <header>
       <h1>Sora</h1>
       <span id="brain" class="muted"></span>
-      <span id="connection" class="dot" role="status" aria-label="Connecting"></span>
+      <span id="connection" class="dot" role="status"></span>
       <button id="clear" class="quiet" type="button">Clear chat</button>
     </header>
     <div id="log" class="log" aria-live="polite"></div>
     <div class="caption">
       <span id="emotion" class="badge">neutral</span>
       <span id="subtitle"></span>
+      <span class="levels" aria-hidden="true">
+        <span>Mic</span><progress id="mic-level" max="1" value="0"></progress>
+        <span>Sora</span><progress id="output-level" max="1" value="0"></progress>
+      </span>
     </div>
     <form id="composer">
       <textarea id="input" rows="2" maxlength="12000" placeholder="Message Sora" aria-label="Message"></textarea>
@@ -27,6 +32,13 @@
           <label><input type="radio" name="think" value="fast"><span>Fast</span></label>
           <label><input type="radio" name="think" value="think"><span>Think</span></label>
         </div>
+        <button id="mic" class="quiet" type="button" aria-pressed="false">Mic off</button>
+        <div class="segmented" role="radiogroup" aria-label="Microphone mode">
+          <label><input type="radio" name="vad" value="hands_free" checked><span>Hands-free</span></label>
+          <label><input type="radio" name="vad" value="push_to_talk"><span>Push to talk</span></label>
+        </div>
+        <button id="talk" class="quiet" type="button" title="Or hold the spacebar outside the text box" hidden>Hold to talk</button>
+        <button id="speaker" class="quiet" type="button" aria-pressed="true">Speaker on</button>
         <button id="stop" class="quiet" type="button" disabled>Stop</button>
         <button id="send" type="submit">Send</button>
       </div>
@@ -58,6 +70,6 @@
       <p id="rag-message" class="muted" role="status"></p>
     </section>
   </aside>
-  <script src="/static/app.js"></script>
+  <script type="module" src="/static/app.js"></script>
 </body>
 </html>

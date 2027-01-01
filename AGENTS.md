@@ -9,9 +9,13 @@ Always use the Conda env `sora` (Python 3.12).
 ```bash
 conda run -n sora --no-capture-output python run.py   # http://127.0.0.1:8000
 conda run -n sora pytest -v
+conda run -n sora python scripts/download_models.py     # STT models into models/stt/
+conda run -n sora python scripts/export_voice_states.py --help   # voices, GSV checkpoints, cue
 conda run -n sora python tests/check_static.py        # secrets, subprocess, CUDA, frontend/backend wiring
-node --check web/app.js
+node --check web/app.js && node --check web/audio.js
 ```
+
+`SORA_CONFIG=/path/to.yaml` swaps the config file. Use it for live tests so they never touch `data/`.
 
 ## Pipeline (`sora/kernel/pipeline.py`)
 `perception -> context -> brain_and_tools -> output -> background`
@@ -20,21 +24,26 @@ node --check web/app.js
 - `execute(packet)` runs in the module's stage. Modules with `has_background = True` also get `background(packet)` in Stage 5.
 - Output modules are streaming: `feed()` sees each brain token during Stage 3, `execute()` flushes in Stage 4, and `abort()` drops buffers on cancel. They stay open across tool-call iterations.
 - Each stage is raced against `packet.cancel_event`. Cancelling a stage closes its HTTP stream.
-- Stage 5 is a detached task and starts only after a completed turn. `session_store.background` must write before its first `await`, so the next turn always sees the previous one.
+- Each `subtitle_chunk` is also a `Clause` handed to the active `VoiceOutput` (TTS). Stage 4 waits for synthesis, not playback.
+- `packet.playback` mirrors the browser's audio queue. A clause counts as heard once its playback has started; filler cues never count.
+- Stage 5 is a detached task. `session_store.background` must write before its first `await`, so the next turn always sees the previous one. Modules with `after_playback = True` wait until speech ends or is interrupted.
 - The kernel imports nothing from `sora/modules`, `sora/tools` or `sora/server`.
 
 ## Modules (`BaseModule` in `sora/kernel/types.py`)
 - Declare `name`, `stage`, `device`, `est_vram_mb`, `est_ram_mb`, `requires_x11`, `required_binaries`, `required_capabilities`.
 - `load()` acquires, `unload()` releases every client, handle and model and sets the reference to `None`.
+- `exclusive_group`: only one enabled module per group (`local_brain`, `tts`), else 409.
 - Lazy-import heavy libraries inside `load()`.
 - Register new modules in `build_modules()` in `sora/server/app.py` and add them to `config.yaml`.
 - LLM backends subclass `BaseLLMBackend` and implement `stream_chat()`; the tool loop is shared.
 
 ## VRAM rules
 - Sum of `est_vram_mb` over enabled modules must stay <= 5200 MB, else HTTP 409.
-- `brain_ollama` and `brain_llamacpp` are mutually exclusive (409). NIM may coexist; the last brain enabled is active.
+- `brain_ollama` (3950) + `tts_gsv_lite` (1300) does not fit: GSV needs `brain_nim` or a text-only `brain_llamacpp`.
+- NIM may coexist; the last brain enabled is active.
 - Live GPU usage above budget is a telemetry warning, not a block.
-- The GPU is for the LLM only. No `torch` or CUDA wheels; helper models are ONNX on CPU.
+- The server process must never touch CUDA. `sora/config.py` hides the GPU from it before torch can load; do not work around that.
+- CUDA calls belong only in `sora/modules/tts_gsv_worker.py`, a child process whose exit returns all VRAM. `torch` may be imported only there and in `tts_pocket_cpu.py`.
 - Never embed through Ollama: it evicts the chat model.
 
 ## No-leakage invariants
@@ -42,8 +51,16 @@ node --check web/app.js
 - Never persist RAG context, tool payloads, web evidence, thinking or `TurnPacket.images`.
 - Subtitle/TTS text also loses markdown `* _ #` and braces. Chat text and history keep them, because code needs them.
 - The system prompt is byte-stable within a day (date only). Clock time goes in the per-turn context block.
+- ChromaDB `memory` holds only lasting statements about the user, never requests or passing remarks: a saved request makes the model repeat the action in every chat.
 - News and volatile queries stay in `ephemeral_web_cache`; never in `web_knowledge` or ChromaDB.
-- Cancelled turns are not persisted.
+- Interrupted turns keep only the heard clauses, with `"interrupted": true` in `metadata_json`, and create no memories. If no clause was heard, nothing is saved.
+
+## Voice
+- Server audio frame: `struct.pack("<II", turn_id, sample_rate)` + mono Int16 PCM. The browser drops frames whose `turn_id` is not active.
+- Mic frames: raw 16 kHz mono Int16 PCM. VAD state is per connection (`VoiceSession`); the recognizer is shared.
+- Interrupting Sora hands-free takes `voice.barge_in_debounce_ms` of continuous speech.
+- Synthesized audio never touches the disk or a host audio device. Everything spoken goes through the TTS queue, cues included, so order is preserved.
+- GSV: use the sync `infer_stream` and close it to cancel; the async version keeps generating.
 
 ## Security
 - Subprocesses: argument lists, no shell, hard timeouts, allowlists from `config.yaml`.
@@ -59,4 +76,4 @@ node --check web/app.js
 - Fix the cause, add a test, run the full suite before calling work done.
 
 ## Not built yet
-Batch B: STT, TTS, VAD, cue playback. Batch C: VRM avatar, `screen_vision`, `claw_engineer`, JS crawler.
+Batch C: VRM avatar, `screen_vision`, `claw_engineer`, JS crawler.

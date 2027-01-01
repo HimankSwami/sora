@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional
 
+from sora.kernel.audio import PlaybackClock
 from sora.kernel.text import StreamFilter
 
 log = logging.getLogger(__name__)
@@ -25,6 +26,14 @@ class Device(str, Enum):
     CPU = "cpu"
     GPU = "gpu"
     HYBRID = "hybrid"
+
+
+@dataclass
+class Clause:
+    text: str
+    emotion: str = "neutral"
+    start: Optional[float] = None     # when playback begins; None until audio is sent
+    created: float = field(default_factory=time.perf_counter)
 
 
 @dataclass
@@ -50,6 +59,11 @@ class TurnPacket:
     detected_emotions: List[str] = field(default_factory=list)
     timings: Dict[str, float] = field(default_factory=dict)
     event_sink: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None
+    audio_sink: Optional[Callable[[int, bytes], Awaitable[None]]] = None  # (sample_rate, pcm); None = silent
+    voiced: bool = False                                 # a TTS module is speaking this turn
+    clauses: List[Clause] = field(default_factory=list)
+    playback: PlaybackClock = field(default_factory=PlaybackClock)
+    interrupted: bool = False
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
     started_at: float = field(default_factory=time.perf_counter)
 
@@ -59,6 +73,12 @@ class TurnPacket:
 
     def elapsed_ms(self) -> float:
         return round((time.perf_counter() - self.started_at) * 1000, 1)
+
+    def heard_text(self) -> str:
+        """Clauses the user has actually received: playback begun, or shown when there is no voice."""
+        now = time.perf_counter()
+        return " ".join(c.text for c in self.clauses
+                        if not self.voiced or (c.start is not None and c.start <= now))
 
 
 class BaseModule(ABC):
@@ -70,7 +90,9 @@ class BaseModule(ABC):
     requires_x11: bool = False
     required_binaries: List[str] = []
     required_capabilities: List[str] = []
+    exclusive_group: Optional[str] = None  # at most one enabled module per group
     has_background: bool = False      # also run background() in Stage 5
+    after_playback: bool = False      # Stage 5 work that waits until speech ends or is interrupted
     enabled: bool = False
     loaded: bool = False
 
@@ -101,8 +123,27 @@ class OutputModule(BaseModule):
         """Discard buffered state for a cancelled or failed turn."""
 
 
+class VoiceOutput(BaseModule):
+    """Output stage module that speaks clauses. execute() waits until all are synthesized."""
+
+    stage = Stage.OUTPUT
+    exclusive_group = "tts"
+
+    @abstractmethod
+    def say(self, packet: TurnPacket, clause: Clause) -> None:
+        """Queue a clause."""
+
+    @abstractmethod
+    def cue(self, packet: TurnPacket, path: str) -> None:
+        """Queue a pre-recorded filler, in order with the clauses."""
+
+    @abstractmethod
+    def abort(self, packet: TurnPacket) -> None:
+        """Stop synthesis and drop everything queued for the turn."""
+
+
 class BackendError(RuntimeError):
-    """An LLM backend problem with a message fit to show the user."""
+    """A backend problem with a message fit to show the user."""
 
 
 @dataclass
@@ -117,7 +158,6 @@ class BaseLLMBackend(BaseModule):
     """Shared tool loop. Subclasses translate messages and stream normalized deltas."""
 
     stage = Stage.BRAIN
-    local_gpu: bool = False           # local GPU brains are mutually exclusive
 
     def __init__(self, settings: Dict[str, Any], tools: Any = None, max_iterations: int = 4):
         self.settings = settings
@@ -167,10 +207,9 @@ class BaseLLMBackend(BaseModule):
             tools = packet.active_tools if self.tools and iteration < self.max_iterations - 1 else []
             splitter = StreamFilter(tags=False)
             content, thinking, calls = "", "", []
-            separate = bool(packet.response_text)
 
             async def route(segments):
-                nonlocal content, thinking, separate
+                nonlocal content, thinking
                 for kind, value in segments:
                     packet.timings.setdefault("ttft_ms", packet.elapsed_ms())
                     if kind == "think":
@@ -180,8 +219,6 @@ class BaseLLMBackend(BaseModule):
                         continue
                     packet.timings.setdefault("first_text_ms", packet.elapsed_ms())
                     content += value
-                    if separate:
-                        value, separate = "\n\n" + value, False
                     packet.response_text += value
                     await packet.emit({"type": "llm_text", "text": value})
 
@@ -205,6 +242,10 @@ class BaseLLMBackend(BaseModule):
 
             if not calls or not tools:
                 break
+            if content:
+                # A paragraph break now, not when text resumes: it lets the clause be spoken during the tool call.
+                packet.response_text += "\n\n"
+                await packet.emit({"type": "llm_text", "text": "\n\n"})
             messages.append({"role": "assistant", "content": content, "thinking": thinking, "tool_calls": calls})
             for call in calls:
                 result = await self.tools.execute(call["name"], call["arguments"], packet)

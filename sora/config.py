@@ -1,5 +1,6 @@
 """Loads config.yaml, emotions.json and .env."""
 import json
+import os
 from pathlib import Path
 from typing import Any, Dict
 
@@ -8,10 +9,24 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
 
+# Hide the GPU from this process before torch can be imported: only the LLM server and the GSV
+# child process may hold VRAM. NVML ignores this variable, so telemetry still sees the card.
+_ORIGINAL_CUDA = os.environ.get("CUDA_VISIBLE_DEVICES")
+os.environ["CUDA_VISIBLE_DEVICES"] = ""
 
-def load_config(path: Path = ROOT / "config.yaml") -> Dict[str, Any]:
+
+def gpu_environment() -> Dict[str, str]:
+    """Environment for the one child process that is allowed to use the GPU."""
+    env = {k: v for k, v in os.environ.items() if k != "CUDA_VISIBLE_DEVICES"}
+    if _ORIGINAL_CUDA is not None:
+        env["CUDA_VISIBLE_DEVICES"] = _ORIGINAL_CUDA
+    return env
+
+
+def load_config() -> Dict[str, Any]:
+    """Read config.yaml, or the file named by SORA_CONFIG."""
     load_dotenv(ROOT / ".env")
-    return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    return yaml.safe_load(resolve(os.environ.get("SORA_CONFIG", "config.yaml")).read_text(encoding="utf-8"))
 
 
 def load_emotions(path: str = "emotions.json") -> Dict[str, Dict[str, Any]]:

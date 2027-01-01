@@ -23,8 +23,17 @@ def grep(pattern, *paths):
             for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if re.search(pattern, line)]
 
 
+TORCH = ("sora/modules/tts_pocket_cpu.py", "sora/modules/tts_gsv_worker.py")
+WORKER = TORCH[1]
+outside = lambda hits, *allowed: [h for h in hits if not h.startswith(allowed)]
+
 check("no shell execution in sora/", grep(r"shell=True|os\.system\(|os\.popen\(|run_shell", "sora"))
-check("no torch in sora/", grep(r"^\s*(import|from) torch", "sora"))
+check("torch is imported only by the TTS engines", outside(grep(r"^\s*(import|from) (torch|pocket_tts|gsv_tts)", "sora"), *TORCH))
+check("CUDA is used only by the GSV worker", outside(
+    grep(r"torch\.cuda|\.cuda\(|\.to\([\"']cuda|device\s*=\s*[\"']cuda", "sora"), WORKER))
+check("the worker does use CUDA (the pattern works)", [] if grep(r"torch\.cuda", WORKER) else ["no match"])
+check("no host audio players or synthesized files", grep(
+    r"\b(aplay|paplay|sounddevice\.)|wave\.open\([^)]*[\"']wb|\.save\(|sf\.write|tempfile|torchaudio\.save", "sora"))
 check("no secret literals", grep(
     r"tvly-[\w-]{8,}|nvapi-[\w-]{8,}|sk-[A-Za-z0-9]{16,}|(?i:api_key|secret|token)\w*\s*[:=]\s*[\"'][\w-]{20,}[\"']",
     "config.yaml", "sora", "web", "tests", "run.py", "AGENTS.md"))
@@ -33,7 +42,7 @@ check("no deprecated names or ports", grep(r"world_news|\b8080\b|desktop_control
 ignored = subprocess.run(["git", "check-ignore", ".env"], cwd=ROOT, capture_output=True).returncode == 0
 check(".env is git-ignored", [] if ignored else [".env is not ignored"])
 
-js = (ROOT / "web/app.js").read_text(encoding="utf-8")
+js = "\n".join((ROOT / "web" / f).read_text(encoding="utf-8") for f in ("app.js", "audio.js"))
 app = (ROOT / "sora/server/app.py").read_text(encoding="utf-8")
 shape = lambda path: re.sub(r"\$?\{[^}]*\}", "{}", path)
 
@@ -50,5 +59,5 @@ check(f"WS events sent by app.js {sorted(sent)} are accepted", sorted(sent - cli
 
 emitted = {t for f in (ROOT / "sora").rglob("*.py") for t in re.findall(r'"type": "(\w+)"', f.read_text(encoding="utf-8"))}
 check("every event emitted in sora/ is declared", sorted(emitted - server - {"llm_text", "function", "object", "string",
-                                                                             "text", "image_url", "integer"}))
+                                                                             "text", "image_url", "integer", "filler_cue"}))
 sys.exit(bool(failures))

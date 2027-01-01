@@ -90,6 +90,8 @@ class ToolRegistry:
         await packet.emit({"type": "tool_status", "name": name, "state": "running", "is_slow": slow})
         if slow:
             packet.filler_cue = spec.filler_cue
+            if spec.filler_cue:
+                await packet.emit({"type": "filler_cue", "path": spec.filler_cue})  # consumed by the pipeline
             await packet.emit({"type": "avatar_action", "clip": "thinking", "expression": "neutral", "loop": True})
         try:
             result = await spec.handler(args, packet)

@@ -14,12 +14,13 @@ log = logging.getLogger(__name__)
 class BrainOllama(BaseLLMBackend):
     name = "brain_ollama"
     device = Device.GPU
-    est_vram_mb = 3800
-    local_gpu = True
+    est_vram_mb = 3950
+    exclusive_group = "local_brain"
 
     def __init__(self, settings: Dict[str, Any], tools: Any = None, max_iterations: int = 4,
                  transport: Optional[httpx.AsyncBaseTransport] = None):
         super().__init__(settings, tools, max_iterations)
+        self.est_vram_mb = settings.get("est_vram_mb", self.est_vram_mb)
         self._transport = transport
         self._client: Optional[httpx.AsyncClient] = None
         self._preload: Optional[asyncio.Task] = None

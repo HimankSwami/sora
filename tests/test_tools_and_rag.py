@@ -221,7 +221,7 @@ async def test_single_embedding_and_threshold(rag, packet):
     await rag.execute(packet)
     assert rag._embedder.queries == 1
     joined = "\n".join(packet.ephemeral_context)
-    assert "Knowledge (orbit.md)" in joined and "User memory" in joined
+    assert "Knowledge (orbit.md)" in joined and "not a request): my zephyr" in joined
     other = TurnPacket(2, "s1", "favourite pasta recipes tonight")
     await rag.execute(other)
     assert other.ephemeral_context == [] and rag._embedder.queries == 2
@@ -273,6 +273,43 @@ async def test_memory_worker_filters(rag, worker, packet):
     await worker.execute(packet)
     assert rag.memory.get()["documents"] == ["I am building a robot arm with my sister Asha."]
     assert user_facts("Please remember that the garage door code changed yesterday.") != []
+
+
+@pytest.mark.parametrize("text", [
+    "yes that worked so now can you open steam app for me", "no i mean the app installed not in my browser",
+    "I'm asking to you to open YouTube shots.", "i don't think you have muted the volume",
+    "yeah i am a bit hungry cause it got late while building you", "i am a bit tired after all of that work today",
+    "i have to go to the kichen to see whether there is something there to eat or not",
+    "I would like the terminal open, please, and the music paused", "do you remember that i like green tea a lot?"])
+def test_requests_and_passing_remarks_are_not_memories(text):
+    assert user_facts(text) == []
+
+
+@pytest.mark.parametrize("text", [
+    "I work as a machine learning engineer in Hyderabad now.", "I really prefer dark mode in every editor I use.",
+    "My favourite food is paneer butter masala with garlic naan.", "We are building a robot arm together this whole winter.",
+    "Can you remember that my exam is on the 14th of March"])
+def test_lasting_facts_are_memories(text):
+    assert user_facts(text) == [text]
+
+
+async def test_memory_uses_its_own_stricter_threshold(rag, packet):
+    rag.remember("alpha beta gamma delta", "s1")
+    packet.user_text = "alpha beta gamma epsilon"  # distance 0.25
+    await rag.execute(packet)
+    assert len(packet.ephemeral_context) == 1
+    rag.settings = {**rag.settings, "memory_distance_threshold": 0.2}
+    strict = TurnPacket(2, "s1", packet.user_text)
+    await rag.execute(strict)
+    assert strict.ephemeral_context == []
+
+
+async def test_desktop_tools_need_a_request(tools, packet):
+    from sora.modules.persona import Persona
+    await Persona(tools).execute(packet)
+    prompt = packet.system_prompt
+    assert "Small talk, thanks and old requests never need a desktop tool" in prompt
+    assert prompt.index("\nTools\n") > prompt.index("\nEmotion tags\n") > prompt.index("\nPersonality\n")
 
 
 # ---------- desktop_actions and registry ----------
@@ -349,6 +386,23 @@ async def test_play_top(desktop, tools, packet, launched):
     assert launched.calls[1] == ["xdg-open", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"]
     launched.replies["yt-dlp"] = ("timeout", "")
     assert (await tools.execute("web_action", args, packet))["error"]["code"] == "LOOKUP_FAILED"
+
+
+async def test_youtube_music(desktop, tools, packet, launched):
+    run = lambda **args: tools.execute("web_action", {"site": "youtube_music", **args}, packet)
+    await run()
+    await run(mode="search", query="tum hi ho")
+    assert launched.calls == [["xdg-open", "https://music.youtube.com"],
+                              ["xdg-open", "https://music.youtube.com/search?q=tum+hi+ho"]]
+    launched.calls.clear()
+    launched.replies["yt-dlp"] = (0, "fsiPzT50ZiM\tTum Hi Ho")
+    assert await run(mode="play_top", query='{q} "; rm -rf / & #x') == {
+        "ok": True, "url": "https://music.youtube.com/watch?v=fsiPzT50ZiM", "title": "Tum Hi Ho"}
+    assert launched.calls[0][-1] == "https://music.youtube.com/search?q=%7Bq%7D+%22%3B+rm+-rf+%2F+%26+%23x#songs"
+    launched.calls.clear()
+    launched.replies["yt-dlp"] = (0, "")
+    assert (await run(mode="play_top", query="nothing matches"))["error"]["code"] == "LOOKUP_FAILED"
+    assert len(launched.calls) == 1  # no browser tab without a result
 
 
 async def test_symlink_cannot_escape_home(desktop, tools, packet, launched, monkeypatch, tmp_path):

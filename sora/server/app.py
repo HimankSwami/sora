@@ -6,7 +6,7 @@ import logging
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from sora.config import ROOT, load_config, load_emotions, module_enabled, resolve
+from sora.kernel.audio import pack_frame
 from sora.kernel.arbiter import ResourceArbiter
 from sora.kernel.pipeline import PipelineOrchestrator
 from sora.kernel.registry import ModuleRegistry, ModuleRejected
@@ -27,7 +28,10 @@ from sora.modules.memory_worker import MemoryWorker
 from sora.modules.persona import Persona
 from sora.modules.rag_engine import EXTENSIONS, RagEngine
 from sora.modules.session_store import SessionStore
+from sora.modules.stt_sensevoice import SttSenseVoice, Transcript, VoiceSession
 from sora.modules.telemetry import Telemetry
+from sora.modules.tts_gsv_lite import TTSGsvLite
+from sora.modules.tts_pocket_cpu import TTSPocketCPU
 from sora.tools.desktop_actions import DesktopActions
 from sora.tools.registry import ToolRegistry
 from sora.tools.system import SystemTelemetry
@@ -36,9 +40,10 @@ from sora.tools.web import WebSearch
 log = logging.getLogger(__name__)
 
 # WebSocket protocol. Anything not listed here is a bug.
-CLIENT_EVENTS = {"chat", "cancel", "barge_in"}
+CLIENT_EVENTS = {"chat", "cancel", "barge_in", "vad_mode", "ptt_start", "ptt_stop", "speaker"}
+VAD_MODES = ("hands_free", "push_to_talk")
 SERVER_EVENTS = {"status", "thinking_delta", "token_delta", "subtitle_chunk", "avatar_action", "tool_status",
-                 "turn_done", "cancelled", "module_updated", "telemetry", "error"}
+                 "transcript", "turn_done", "cancelled", "module_updated", "telemetry", "error"}
 TELEMETRY_INTERVAL = 3
 MAX_UPLOAD = 25 * 1024 * 1024
 MAX_MESSAGE_CHARS = 12000
@@ -52,6 +57,7 @@ def build_modules(config: Dict[str, Any], arbiter: ResourceArbiter, tools: ToolR
     rag = RagEngine(config["rag"], resolve(system["chroma_path"]), resolve(system["knowledge_path"]),
                     resolve(config["rag"]["embed_cache_dir"]))
     return [
+        SttSenseVoice(config["stt_sensevoice"], config["voice"]),
         store, rag, Persona(tools, config["tools"]["max_active_tools"]),
         BrainOllama(config["ollama"], tools, steps),
         BrainLlamaCpp(config["llama_server"], tools, steps),
@@ -60,6 +66,8 @@ def build_modules(config: Dict[str, Any], arbiter: ResourceArbiter, tools: ToolR
         DesktopActions(modules["desktop_actions"], tools),
         SystemTelemetry(tools, arbiter),
         ClauseParser(emotions),
+        TTSPocketCPU(config["pocket_tts"], emotions),
+        TTSGsvLite(config["gsv_tts_lite"], emotions),
         MemoryWorker(store, rag, modules["web_search"]),
         Telemetry(arbiter),
     ]
@@ -83,8 +91,9 @@ class Hub:
 
     async def start(self) -> None:
         names = [n for n in self.registry.modules if module_enabled(self.config, n)]
-        preferred = self.config["backends"]["llm_backend"]
-        names.sort(key=lambda n: n == preferred)  # last brain enabled is the active one
+        backends = self.config["backends"]
+        names.sort(key=lambda n: n == backends["llm_backend"])   # last brain enabled is the active one
+        names.sort(key=lambda n: n != backends["tts_backend"])   # first TTS enabled blocks the other
         for name in names:
             try:
                 await self.registry.set_enabled(name, True)
@@ -96,7 +105,7 @@ class Hub:
 
     async def stop(self) -> None:
         for connection in list(self.connections):
-            await connection.stop_turn()
+            await connection.stop_turn(heard_only=False)
         await self.pipeline.drain()
         await self.registry.shutdown()
         self.arbiter.close()
@@ -125,20 +134,38 @@ class ChatConnection:
         self._send_lock = asyncio.Lock()
         self.packet: Optional[TurnPacket] = None
         self.task: Optional[asyncio.Task] = None
+        self.voice: Optional[VoiceSession] = None
+        self.vad_mode: str = hub.config["voice"]["vad_mode"]
+        self.muted = False
+        self.session_id: Optional[str] = None
+        self.think: Optional[bool] = None
 
     async def send(self, event: Dict[str, Any]) -> None:
         if event["type"] not in SERVER_EVENTS:
             raise ValueError(f"undeclared server event: {event['type']}")
+        await self._write(self.ws.send_json, event)
+
+    async def _write(self, send: Callable[[Any], Awaitable[None]], data: Any) -> None:
         try:
             async with self._send_lock:
-                await self.ws.send_json(event)
+                await send(data)
         except (WebSocketDisconnect, RuntimeError):
             pass  # client left; its receive loop handles the cleanup
 
-    async def stop_turn(self) -> None:
+    @property
+    def busy(self) -> bool:
+        """Whether Sora is thinking or still audibly speaking."""
+        if self.task and not self.task.done():
+            return True
+        return bool(self.packet and not self.packet.cancel_event.is_set() and self.packet.playback.remaining())
+
+    async def stop_turn(self, heard_only: bool = True) -> None:
+        """Stop generation or speech. `heard_only` trims the saved reply if only speech was left."""
         if self.task and not self.task.done():
             self.packet.cancel_event.set()
             await asyncio.gather(self.task, return_exceptions=True)
+        elif self.packet and await self.hub.pipeline.stop_playback(self.packet, heard_only):
+            await self.send({"type": "cancelled", "turn_id": self.packet.turn_id})
 
     async def handle(self, message: Any) -> None:
         kind = message.get("type") if isinstance(message, dict) else None
@@ -148,25 +175,90 @@ class ChatConnection:
             # A stale turn_id must not kill a newer turn.
             if self.packet and message.get("turn_id") in (None, self.packet.turn_id):
                 await self.stop_turn()
-        else:
+        elif kind == "chat":
             await self._chat(message)
+        elif kind == "speaker":
+            self.muted = message.get("muted") is True
+        else:
+            await self._voice_control(kind, message)
+
+    def _remember(self, message: Dict[str, Any]) -> bool:
+        """Keep the session and thinking mode, which spoken turns reuse."""
+        session_id, think = message.get("session_id"), message.get("think")
+        if (not isinstance(session_id, str) or not 0 < len(session_id) <= 64
+                or not (think is None or isinstance(think, bool))):
+            return False
+        self.session_id, self.think = session_id, think
+        return True
+
+    def _voice_session(self) -> Optional[VoiceSession]:
+        stt = self.hub.registry.get("stt_sensevoice")
+        if not stt or not stt.loaded:
+            self.voice = None
+        elif not self.voice:
+            self.voice = stt.session(self.vad_mode)
+        return self.voice
+
+    async def _voice_control(self, kind: str, message: Dict[str, Any]) -> None:
+        if kind == "vad_mode" and (message.get("mode") not in VAD_MODES or not self._remember(message)):
+            await self.send({"type": "error", "code": "BAD_MESSAGE",
+                             "message": f"vad_mode needs a session_id and a mode: {' or '.join(VAD_MODES)}."})
+            return
+        voice = self._voice_session()
+        if kind == "vad_mode":
+            self.vad_mode = message["mode"]
+        if not voice:
+            await self.send({"type": "error", "code": "STT_DISABLED",
+                             "message": "Voice input is off. Enable stt_sensevoice in the Switchboard."})
+        elif kind == "vad_mode":
+            voice.set_mode(self.vad_mode)
+        elif kind == "ptt_start":
+            voice.ptt_start()
+            await self.stop_turn()  # holding the key is a deliberate interruption
+        else:
+            await self._voice_events(await voice.ptt_stop())
+
+    async def hear(self, pcm: bytes) -> None:
+        voice = self._voice_session()
+        if voice and self.session_id:
+            await self._voice_events(await voice.feed(pcm, self.busy))
+
+    async def _voice_events(self, events: List[Any]) -> None:
+        for kind, transcript in events:
+            if kind == "barge_in":
+                await self.stop_turn()
+            else:
+                await self.send({"type": "transcript", "text": transcript.text, "emotion": transcript.emotion,
+                                 "event": transcript.event})
+                await self._start(transcript.text, transcript)
 
     async def _chat(self, message: Dict[str, Any]) -> None:
-        text, session_id, think = message.get("text"), message.get("session_id"), message.get("think")
+        text = message.get("text")
         if (not isinstance(text, str) or not text.strip() or len(text) > MAX_MESSAGE_CHARS
-                or not isinstance(session_id, str) or not 0 < len(session_id) <= 64
-                or not (think is None or isinstance(think, bool))):
+                or not self._remember(message)):
             await self.send({"type": "error", "code": "BAD_MESSAGE", "message":
                              f"chat needs a session_id and 1 to {MAX_MESSAGE_CHARS} characters of text."})
             return
-        await self.stop_turn()
+        await self._start(text.strip())
+
+    async def _start(self, text: str, heard: Optional[Transcript] = None) -> None:
+        # A typed follow-up silences leftover speech, but that reply was read on screen: keep it whole.
+        await self.stop_turn(heard_only=False)
         turn_id = next(self.hub.turn_ids)
 
         async def sink(event: Dict[str, Any]) -> None:
             if not packet.cancel_event.is_set():
                 await self.send({**event, "turn_id": turn_id})
 
-        packet = TurnPacket(turn_id, session_id, text.strip(), think_override=think, event_sink=sink)
+        async def audio(sample_rate: int, pcm: bytes) -> None:
+            if not packet.cancel_event.is_set():
+                await self._write(self.ws.send_bytes, pack_frame(turn_id, sample_rate, pcm))
+
+        packet = TurnPacket(turn_id, self.session_id, text, think_override=self.think, event_sink=sink,
+                            audio_sink=None if self.muted else audio)
+        if heard:
+            packet.user_emotion, packet.user_audio_event = heard.emotion, heard.event
+            packet.timings["stt_ms"] = heard.stt_ms
         self.packet = packet
         self.task = asyncio.create_task(self._turn(packet))
 
@@ -312,8 +404,9 @@ def create_app(config: Optional[Dict[str, Any]] = None, modules: Optional[List[B
                 frame = await ws.receive()
                 if frame["type"] == "websocket.disconnect":
                     break
-                if frame.get("text") is None:
-                    continue  # binary microphone frames: ignored until voice lands
+                if frame.get("bytes") is not None:
+                    await connection.hear(frame["bytes"])
+                    continue
                 try:
                     message = json.loads(frame["text"])
                 except json.JSONDecodeError:
@@ -322,7 +415,7 @@ def create_app(config: Optional[Dict[str, Any]] = None, modules: Optional[List[B
         finally:
             hub().connections.discard(connection)
             pusher.cancel()
-            await connection.stop_turn()
+            await connection.stop_turn(heard_only=False)
 
     app.mount("/static", StaticFiles(directory=ROOT / "web"), name="static")
     return app

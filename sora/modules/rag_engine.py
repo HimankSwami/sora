@@ -102,6 +102,7 @@ class RagEngine(BaseModule):
 
     # --- retrieval ---
     def _retrieve(self, text: str) -> List[str]:
+        limits = {"memory": self.settings["memory_distance_threshold"], "knowledge": self.settings["distance_threshold"]}
         collections = [(label, c) for label, c in (("memory", self.memory), ("knowledge", self.knowledge)) if c.count()]
         if not collections:
             return []
@@ -111,8 +112,8 @@ class RagEngine(BaseModule):
             r = collection.query(query_embeddings=[vector], n_results=self.settings["top_k"],
                                  include=["documents", "metadatas", "distances"])
             for doc, meta, dist in zip(r["documents"][0], r["metadatas"][0], r["distances"][0]):
-                if dist < self.settings["distance_threshold"]:
-                    source = "User memory" if label == "memory" else f"Knowledge ({meta['source']})"
+                if dist < limits[label]:
+                    source = "Said by the user in an earlier chat (background, not a request)" if label == "memory" else f"Knowledge ({meta['source']})"
                     found.append((dist, f"{source}: {doc}"))
         found.sort(key=lambda pair: pair[0])
         return [doc for _, doc in found[: self.settings["top_k"]]]

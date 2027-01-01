@@ -47,8 +47,10 @@ def no_keys(monkeypatch):
 @pytest.fixture
 def config(tmp_path):
     cfg = copy.deepcopy(load_config())
-    cfg["system"].update(db_path=str(tmp_path / "sora.db"), chroma_path=str(tmp_path / "chroma"),
+    cfg["system"].update(vram_budget_mb=5200,  # tests check the gate itself, not the configured budget
+                         db_path=str(tmp_path / "sora.db"), chroma_path=str(tmp_path / "chroma"),
                          knowledge_path=str(tmp_path / "knowledge"))
+    cfg["modules"].update(stt_sensevoice=False, tts_pocket_cpu=False)  # no model files in unit tests
     return cfg
 
 

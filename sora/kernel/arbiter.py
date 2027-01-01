@@ -7,10 +7,14 @@ from typing import Any, Dict, Iterable, List, Set
 
 import psutil
 
-from sora.kernel.types import BaseLLMBackend, BaseModule
+from sora.kernel.types import BaseModule
 
 log = logging.getLogger(__name__)
 MB = 1024 * 1024
+CONFLICT_HINTS = {
+    "local_brain": ["Use brain_nim (0 MB VRAM)"],
+    "tts": ["tts_pocket_cpu needs no VRAM", "tts_gsv_lite also needs brain_nim or a text-only brain_llamacpp"],
+}
 
 
 @dataclass
@@ -67,12 +71,11 @@ class ResourceArbiter:
         """Decide whether `target` may be enabled next to the already enabled modules."""
         others = [m for m in enabled if m is not target]
 
-        if isinstance(target, BaseLLMBackend) and target.local_gpu:
-            for m in others:
-                if isinstance(m, BaseLLMBackend) and m.local_gpu:
-                    return Verdict(False, 409, "BACKEND_CONFLICT",
-                                   f"{target.name} and {m.name} both need the GPU; only one local brain can run.",
-                                   [f"Disable {m.name} first", "Use brain_nim (0 MB VRAM)"])
+        for m in others:
+            if target.exclusive_group and m.exclusive_group == target.exclusive_group:
+                return Verdict(False, 409, "BACKEND_CONFLICT",
+                               f"{target.name} and {m.name} cannot run together; only one {target.exclusive_group} "
+                               "module may be enabled.", [f"Disable {m.name} first", *CONFLICT_HINTS[m.exclusive_group]])
 
         in_use = sum(m.est_vram_mb for m in others)
         projected = in_use + target.est_vram_mb
@@ -80,7 +83,8 @@ class ResourceArbiter:
             return Verdict(False, 409, "RESOURCE_OVERFLOW",
                            f"{target.name} needs {target.est_vram_mb} MB; with {in_use} MB already allocated the "
                            f"total of {projected} MB exceeds the {self.vram_budget_mb} MB VRAM budget.",
-                           ["Use pocket_tts_cpu for voice", "Use brain_nim instead of a local brain"])
+                           ["Use tts_pocket_cpu for voice (0 MB VRAM)",
+                            "Switch to brain_nim or a text-only brain_llamacpp"])
 
         if target.requires_x11:
             session = os.environ.get("XDG_SESSION_TYPE", "").lower()

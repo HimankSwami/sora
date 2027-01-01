@@ -1,3 +1,4 @@
+--extra-index-url https://download.pytorch.org/whl/cu130
 fastapi
 uvicorn[standard]
 httpx
@@ -13,5 +14,13 @@ python-docx
 tavily-python
 ddgs
 trafilatura
+numpy
+scipy
+sherpa-onnx>=2.0.4
+pocket-tts>=4.0.1
+# 2.11 is the newest torchaudio with CUDA wheels. CUDA is used only by tts_gsv_worker.py.
+torch==2.11.0+cu130
+torchaudio==2.11.0+cu130
+gsv-tts-lite>=0.4.8
 pytest
 pytest-asyncio

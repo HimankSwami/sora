@@ -1,12 +1,21 @@
-"use strict";
+import { Microphone, Player } from "./audio.js";
 
 const $ = (id) => document.getElementById(id);
 const THINK = { auto: null, fast: false, think: true };
 const SESSION_KEY = "sora.session";
+const RETRY_MS = 2000;
 
 let sessionId = localStorage.getItem(SESSION_KEY) || newSession();
 let socket = null;
 let turn = null; // { id, root, body, thinking, tools, pills }
+let talking = false; // push-to-talk key or button held
+
+const player = new Player();
+const microphone = new Microphone((pcm) => {
+  if (isOpen()) socket.send(pcm);
+});
+
+const isOpen = () => socket !== null && socket.readyState === WebSocket.OPEN;
 
 function newSession() {
   const id = crypto.randomUUID();
@@ -60,6 +69,7 @@ function startTurn(id) {
   const body = el("div", "body");
   root.append(details, tools, body);
   append(root);
+  player.setTurn(id);
   turn = { id, root, details, thinking, tools, body, pills: new Map() };
   setBusy(true);
 }
@@ -74,7 +84,7 @@ function endTurn() {
 }
 
 function setBusy(busy) {
-  $("stop").disabled = !busy;
+  $("stop").disabled = !busy && !player.speaking;
 }
 
 function grow(node, text) {
@@ -103,7 +113,12 @@ const handlers = {
   avatar_action(event) { $("emotion").textContent = event.emotion || event.clip; },
   tool_status(event) { toolPill(event); },
   turn_done() { endTurn(); refreshRag(); },
-  cancelled() { endTurn(); addNote("Stopped."); },
+  transcript(event) { addUser(event.text); },
+  cancelled(event) {
+    if (event.turn_id === player.activeTurnId) player.flush();
+    endTurn();
+    addNote("Stopped.");
+  },
   error(event) { if (event.turn_id) endTurn(); addNote(event.message, true); },
   module_updated() { refreshModules(); },
   telemetry(event) { showTelemetry(event); },
@@ -117,40 +132,128 @@ function onEvent(event) {
   if (handler) handler(event);
 }
 
-function connect() {
+async function serverIsUp() {
+  try {
+    const { telemetry } = await api("/api/health", { signal: AbortSignal.timeout(3000) });
+    showTelemetry(telemetry);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/* Firefox delays WebSockets to a host after failed attempts, up to a minute and across reloads.
+   So never open one blindly: poll over HTTP, which has no such penalty, until the server answers. */
+async function connect() {
+  while (!(await serverIsUp())) await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
   const scheme = location.protocol === "https:" ? "wss" : "ws";
   socket = new WebSocket(`${scheme}://${location.host}/ws/chat`);
+  socket.binaryType = "arraybuffer";
   socket.onopen = () => {
     setConnected(true);
     refreshModules();
     refreshRag();
+    if (player.muted) sendSpeaker();
+    if (microphone.active) sendVadMode();
   };
-  socket.onmessage = (message) => onEvent(JSON.parse(message.data));
+  socket.onmessage = (message) => {
+    if (message.data instanceof ArrayBuffer) player.play(message.data);
+    else onEvent(JSON.parse(message.data));
+  };
   socket.onclose = () => {
     setConnected(false);
+    player.flush();
     endTurn();
-    setTimeout(connect, 2000);
+    setTimeout(connect, RETRY_MS);
   };
 }
 
 function setConnected(on) {
   $("connection").classList.toggle("on", on);
-  $("connection").setAttribute("aria-label", on ? "Connected" : "Disconnected");
+  $("connection").textContent = on ? "" : "Connecting...";
   $("send").disabled = !on;
 }
 
+const chosen = (name) => document.querySelector(`input[name=${name}]:checked`).value;
+const sendJson = (event) => {
+  if (isOpen()) socket.send(JSON.stringify(event));
+};
+
 function sendChat() {
   const text = $("input").value.trim();
-  if (!text || socket.readyState !== WebSocket.OPEN) return;
-  const mode = document.querySelector("input[name=think]:checked").value;
+  if (!text || !isOpen()) return;
+  player.unlock();
   addUser(text);
-  socket.send(JSON.stringify({ type: "chat", session_id: sessionId, text, think: THINK[mode] }));
+  sendJson({ type: "chat", session_id: sessionId, text, think: THINK[chosen("think")] });
   $("input").value = "";
   $("subtitle").textContent = "";
 }
 
 function stopTurn() {
-  if (turn) socket.send(JSON.stringify({ type: "cancel", turn_id: turn.id }));
+  const turnId = turn ? turn.id : player.activeTurnId;
+  player.flush(); // silence at once; the server confirms with "cancelled"
+  if (turnId !== null) sendJson({ type: "cancel", turn_id: turnId });
+}
+
+/* ---------- voice ---------- */
+
+function sendVadMode() {
+  sendJson({ type: "vad_mode", mode: chosen("vad"), session_id: sessionId, think: THINK[chosen("think")] });
+}
+
+function sendSpeaker() {
+  sendJson({ type: "speaker", muted: player.muted });
+}
+
+function showMic() {
+  $("mic").textContent = microphone.active ? "Mic on" : "Mic off";
+  $("mic").setAttribute("aria-pressed", String(microphone.active));
+  $("talk").hidden = !microphone.active || chosen("vad") !== "push_to_talk";
+}
+
+async function toggleMic() {
+  player.unlock();
+  if (microphone.active) {
+    setTalking(false);
+    microphone.stop();
+  } else {
+    try {
+      await microphone.start();
+      sendVadMode();
+    } catch (error) {
+      addNote(`Microphone unavailable: ${error.message}`, true);
+    }
+  }
+  showMic();
+}
+
+function toggleSpeaker() {
+  player.unlock();
+  player.setMuted(!player.muted);
+  $("speaker").textContent = player.muted ? "Speaker off" : "Speaker on";
+  $("speaker").setAttribute("aria-pressed", String(!player.muted));
+  sendSpeaker();
+}
+
+function setTalking(on) {
+  if (on === talking || (on && (!microphone.active || chosen("vad") !== "push_to_talk"))) return;
+  talking = on;
+  $("talk").classList.toggle("held", on);
+  if (on) {
+    player.flush();
+    sendJson({ type: "ptt_start" });
+  } else {
+    sendJson({ type: "ptt_stop" });
+  }
+}
+
+const usesSpace = (node) => node.closest("input, textarea, button, select, summary, [contenteditable]");
+
+function drawLevels() {
+  $("mic-level").value = Math.min(1, microphone.level * 6);
+  $("output-level").value = player.muted ? 0 : Math.min(1, player.getOutputRms() * 6);
+  if (!turn) $("stop").disabled = !player.speaking;
+  requestAnimationFrame(drawLevels);
 }
 
 async function loadHistory() {
@@ -162,6 +265,7 @@ async function loadHistory() {
       } else {
         const message = el("div", "message");
         message.append(el("div", "body", entry.content));
+        if (entry.metadata.interrupted) message.append(el("div", "note", "Interrupted"));
         append(message);
       }
     }
@@ -179,6 +283,7 @@ async function clearChat() {
     return;
   }
   sessionId = newSession();
+  if (microphone.active) sendVadMode(); // spoken turns go to the new session
   $("log").replaceChildren();
   $("subtitle").textContent = "";
 }
@@ -198,7 +303,7 @@ function meter(label, value, max, unit) {
 }
 
 const TIMING_LABELS = {
-  ttft_ms: "First token", first_text_ms: "First visible text", total_ms: "Total", tok_per_s: "Speed", cache_n: "Cached prompt tokens",
+  stt_ms: "Speech to text", ttft_ms: "First token", ttfa_ms: "First audio", clause_to_audio_ms: "Clause to audio", first_text_ms: "First visible text", total_ms: "Total", tok_per_s: "Speed", cache_n: "Cached prompt tokens",
   perception_ms: "Perception", context_ms: "Context", brain_and_tools_ms: "Brain and tools",
   output_ms: "Output", background_ms: "Background",
 };
@@ -309,8 +414,32 @@ $("composer").addEventListener("submit", (event) => { event.preventDefault(); se
 $("input").addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); sendChat(); }
 });
+for (const radio of document.querySelectorAll("input[name=vad], input[name=think]")) {
+  radio.addEventListener("change", () => {
+    setTalking(false);
+    if (microphone.active) sendVadMode();
+    showMic();
+  });
+}
+$("mic").addEventListener("click", toggleMic);
+$("speaker").addEventListener("click", toggleSpeaker);
+$("talk").addEventListener("pointerdown", () => setTalking(true));
+$("talk").addEventListener("keydown", (event) => { if (event.key === " ") { event.preventDefault(); setTalking(true); } });
+$("talk").addEventListener("keyup", (event) => { if (event.key === " ") setTalking(false); });
+addEventListener("pointerup", () => setTalking(false));
+addEventListener("blur", () => setTalking(false));
+addEventListener("keydown", (event) => {
+  if (event.key !== " " || usesSpace(event.target) || chosen("vad") !== "push_to_talk" || !microphone.active) return;
+  event.preventDefault();
+  setTalking(true);
+});
+addEventListener("keyup", (event) => { if (event.key === " ") setTalking(false); });
 $("stop").addEventListener("click", stopTurn);
 $("clear").addEventListener("click", clearChat);
 
+setConnected(false);
 loadHistory();
+refreshModules(); // the sidebar must not depend on the WebSocket
+refreshRag();
 connect();
+drawLevels();
