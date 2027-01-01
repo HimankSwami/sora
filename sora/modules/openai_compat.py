@@ -51,6 +51,9 @@ class OpenAICompatBackend(BaseLLMBackend):
     def _headers(self) -> Dict[str, str]:
         return {}
 
+    def unreachable_hint(self) -> str:
+        return ""
+
     async def load(self) -> None:
         self._client = httpx.AsyncClient(base_url=self.settings["base_url"].rstrip("/") + "/",
                                          headers=self._headers(), transport=self._transport,
@@ -86,7 +89,8 @@ class OpenAICompatBackend(BaseLLMBackend):
                         return
                 await asyncio.sleep(2 ** attempt * 0.5)
         except httpx.HTTPError as exc:
-            raise BackendError(f"Cannot reach {self.name} at {self.settings['base_url']} ({exc!r})") from exc
+            raise BackendError(f"Cannot reach {self.name} at {self.settings['base_url']} ({exc!r}). "
+                               f"{self.unreachable_hint()}".rstrip()) from exc
 
     @staticmethod
     async def _parse(response: httpx.Response) -> AsyncIterator[LLMDelta]:

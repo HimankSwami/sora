@@ -14,11 +14,12 @@ log = logging.getLogger(__name__)
 
 class TTSPocketCPU(TTSBase):
     name = "tts_pocket_cpu"
-    est_ram_mb = 350
+    est_ram_mb = 1200
 
     def __init__(self, settings: Dict[str, Any], emotions: Dict[str, Dict[str, Any]]):
         super().__init__()
         self.settings, self.emotions = settings, emotions
+        self.est_ram_mb = settings.get("est_ram_mb", self.est_ram_mb)
         self._model: Any = None
         self._states: Dict[str, Any] = {}
         # The model is not thread-safe: every call goes through this one thread.

@@ -405,12 +405,44 @@ def cue_file():
     return path
 
 
+async def test_expressions_travel_with_the_audio_they_belong_to(config, tools, store, emotions, packet, events):
+    order = []
+
+    async def sink(rate, pcm):
+        order.append("audio")
+    real = packet.event_sink
+
+    async def record(event):
+        if event["type"] == "avatar_action":
+            order.append(event["emotion"])
+        elif event["type"] == "subtitle_chunk":
+            order.append(event["text"])
+        if event["type"] in ("avatar_action", "subtitle_chunk"):
+            assert event["timed"] is True
+        await real(event)
+    packet.event_sink, packet.audio_sink = record, sink
+    body = ollama_lines({"content": "【happy2】One is here. Two is here. 【sad】Three is here. 【annoyed】"})
+    pipeline = await build(config, tools, store, emotions, FakeTTS(chunks=2), body)
+    await pipeline.run(packet)
+    await pipeline.drain()
+    assert order == ["happy2", "One is here.", "audio", "audio", "Two is here.", "audio", "audio",
+                     "sad", "Three is here.", "audio", "audio", "annoyed"]
+    assert [e["type"] for e in events][-1] == "turn_done"
+
+
+async def test_silent_turns_show_expressions_at_once(config, tools, store, emotions, packet, events):
+    pipeline = await build(config, tools, store, emotions, FakeTTS(), ollama_lines({"content": "【happy2】Hi there."}))
+    await pipeline.run(packet)
+    await pipeline.drain()
+    assert [e.get("timed") for e in events if e["type"] in ("avatar_action", "subtitle_chunk")] == [None, None]
+
+
 async def test_cue_streams_first_on_slow_tools(config, tools, store, emotions, packet, events, audio, cue_file):
     pipeline = await slow_tool_pipeline(config, tools, store, emotions, FakeTTS(), cue_file)
     await pipeline.run(packet)
     await pipeline.drain()
     assert audio[0] == load_wav(str(cue_file)) and len(audio) == 3
-    assert {"type": "avatar_action", "clip": "thinking", "expression": "neutral", "loop": True} in events
+    assert {"type": "avatar_action", "clip": "thinking", "expression": "neutral", "loop": True, "timed": True} in events
     assert "filler_cue" not in {e["type"] for e in events}
     assert packet.timings["cue_ms"] < packet.timings["ttfa_ms"]
     assert [c.text for c in packet.clauses] == ["Found it."]
@@ -736,7 +768,7 @@ def test_mid_stream_barge_in_over_ws(voice_client):
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node is not installed")
-@pytest.mark.parametrize("script", ["audio_test.mjs", "app_test.mjs"])
+@pytest.mark.parametrize("script", ["audio_test.mjs", "app_test.mjs", "motion_test.mjs"])
 def test_browser_scripts(script):
     result = subprocess.run(["node", f"tests/{script}"], cwd=ROOT, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr

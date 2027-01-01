@@ -5,6 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sora</title>
   <link rel="icon" href="data:,">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/static/vendor/three/three.module.js",
+        "three/addons/": "/static/vendor/three/addons/",
+        "@pixiv/three-vrm": "/static/vendor/three-vrm/three-vrm.module.min.js",
+        "@pixiv/three-vrm-animation": "/static/vendor/three-vrm-animation/three-vrm-animation.module.min.js"
+      }
+    }
+  </script>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -45,6 +55,10 @@
     </form>
   </main>
 
+  <section id="avatar" class="avatar" aria-label="Sora's avatar" hidden>
+    <p id="avatar-note" class="muted"></p>
+  </section>
+
   <aside>
     <section>
       <h2>Resources</h2>
@@ -68,6 +82,11 @@
         <button id="sync" class="quiet" type="button">Sync folder</button>
       </div>
       <p id="rag-message" class="muted" role="status"></p>
+    </section>
+    <section>
+      <h2>Memory</h2>
+      <p class="muted">Forget all past chats and everything she remembers about you.</p>
+      <div class="controls"><button id="forget" class="danger" type="button">Clear memory</button></div>
     </section>
   </aside>
   <script type="module" src="/static/app.js"></script>

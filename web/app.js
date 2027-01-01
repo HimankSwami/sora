@@ -8,6 +8,7 @@ const RETRY_MS = 2000;
 let sessionId = localStorage.getItem(SESSION_KEY) || newSession();
 let socket = null;
 let turn = null; // { id, root, body, thinking, tools, pills }
+let avatar = null; // the 3D avatar, while avatar_vrm is on
 let talking = false; // push-to-talk key or button held
 
 const player = new Player();
@@ -85,6 +86,7 @@ function endTurn() {
 
 function setBusy(busy) {
   $("stop").disabled = !busy && !player.speaking;
+  avatar?.setBusy(busy);
 }
 
 function grow(node, text) {
@@ -105,12 +107,20 @@ function toolPill(event) {
   pill.textContent = `${event.name}: ${event.state}`;
 }
 
+/* Timed events belong to the audio sent right after them, which may play seconds later. */
+function whenDue(event, show) {
+  if (event.timed) player.whenHeard(show);
+  else show();
+}
+
 const handlers = {
   status(event) { startTurn(event.turn_id); },
   thinking_delta(event) { turn.details.hidden = false; grow(turn.thinking, event.text); },
   token_delta(event) { grow(turn.body, event.text); },
-  subtitle_chunk(event) { $("subtitle").textContent = event.text; },
-  avatar_action(event) { $("emotion").textContent = event.emotion || event.clip; },
+  subtitle_chunk(event) { whenDue(event, () => { $("subtitle").textContent = event.text; }); },
+  avatar_action(event) {
+    whenDue(event, () => { $("emotion").textContent = event.emotion || event.clip; avatar?.act(event); });
+  },
   tool_status(event) { toolPill(event); },
   turn_done() { endTurn(); refreshRag(); },
   transcript(event) { addUser(event.text); },
@@ -282,10 +292,28 @@ async function clearChat() {
     addNote(`Could not clear the chat: ${error.message}`, true);
     return;
   }
+  startNewChat();
+}
+
+function startNewChat() {
   sessionId = newSession();
   if (microphone.active) sendVadMode(); // spoken turns go to the new session
   $("log").replaceChildren();
   $("subtitle").textContent = "";
+}
+
+async function clearMemory() {
+  if (!confirm("Make Sora forget everything?\n\nThis deletes all saved chats and everything she remembers about you. "
+    + "Your knowledge files stay. It cannot be undone.")) return;
+  player.flush();
+  try {
+    const gone = await api("/api/memory", { method: "DELETE" });
+    startNewChat();
+    addNote(`Memory cleared: ${gone.memories} memories and ${gone.messages} chat messages deleted.`);
+  } catch (error) {
+    addNote(`Could not clear her memory: ${error.message}`, true);
+  }
+  refreshRag();
 }
 
 /* ---------- sidebar ---------- */
@@ -347,9 +375,38 @@ async function refreshModules() {
     const { modules } = await api("/api/modules");
     $("modules").replaceChildren(...modules.map(moduleRow));
     const brain = modules.find((m) => m.active_brain);
+    syncAvatar(modules.find((m) => m.name === "avatar_vrm"));
     $("brain").textContent = brain ? brain.name : "No brain enabled";
   } catch (error) {
     showModuleError(error.message);
+  }
+}
+
+/* Matches the avatar panel to its module. Three.js is fetched only when it is needed. */
+let avatarWanted = false;
+async function syncAvatar(module) {
+  const wanted = Boolean(module && module.loaded);
+  const problem = module && module.blocked_reason;
+  $("avatar").hidden = !wanted && !problem;
+  if (wanted === avatarWanted && !problem) return;
+  avatarWanted = wanted;
+  avatar?.dispose();
+  avatar = null;
+  $("avatar-note").textContent = problem || (wanted ? "Loading avatar..." : "");
+  if (!wanted) return;
+  let loading = null;
+  try {
+    const [{ Avatar }, info] = await Promise.all([import("./avatar.js"), api("/api/avatar")]);
+    if (!avatarWanted) return;
+    avatar = loading = new Avatar($("avatar"), player);
+    avatar.setBusy(turn !== null);
+    await loading.load(info);
+    if (avatar === loading) $("avatar-note").textContent = "";
+  } catch (error) {
+    loading?.dispose();
+    if (loading && avatar !== loading) return; // switched off meanwhile
+    avatar = null;
+    $("avatar-note").textContent = `Avatar unavailable: ${error.message}`;
   }
 }
 
@@ -436,6 +493,7 @@ addEventListener("keydown", (event) => {
 addEventListener("keyup", (event) => { if (event.key === " ") setTalking(false); });
 $("stop").addEventListener("click", stopTurn);
 $("clear").addEventListener("click", clearChat);
+$("forget").addEventListener("click", clearMemory);
 
 setConnected(false);
 loadHistory();

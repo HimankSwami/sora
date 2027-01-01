@@ -32,16 +32,20 @@ class PipelineOrchestrator:
                     return
                 event = {"type": "token_delta", "text": event["text"]}
             elif event["type"] == "filler_cue":
-                if voice:
+                if voice and not packet.clauses:  # she has already said something: no doubled filler
                     voice.cue(packet, event["path"])
                 return
-            if client_sink:
-                await client_sink(event)
-            if event["type"] == "subtitle_chunk":
+            elif event["type"] == "avatar_action" and voice and not event.get("timed"):
+                voice.act(packet, event)   # text runs seconds ahead of speech: the face must follow the audio
+                return
+            elif event["type"] == "subtitle_chunk" and not event.get("timed"):
                 clause = Clause(event["text"], event["emotion"])
                 packet.clauses.append(clause)
                 if voice:
-                    voice.say(packet, clause)
+                    voice.say(packet, clause)   # it re-emits the caption with the clause's audio
+                    return
+            if client_sink:
+                await client_sink(event)
 
         packet.event_sink = sink
         finished = False

@@ -41,6 +41,22 @@ assert.equal(stopped, 3);
 assert.equal(player.speaking, false);
 assert.equal(player.play(frame(5, 24000, second)), false, "nothing plays after a flush");
 
+// Expressions wait for the audio that was queued before them.
+const pending = [];
+globalThis.setTimeout = (callback, ms) => pending.push({ callback, ms });
+globalThis.clearTimeout = (id) => { pending[id - 1].cancelled = true; };
+const shown = [];
+player.whenHeard(() => shown.push("now"));
+assert.deepEqual(shown, ["now"], "immediate when nothing is playing");
+player.setTurn(6);
+player.play(frame(6, 24000, second));
+player.play(frame(6, 24000, second));
+player.whenHeard(() => shown.push("later"));
+assert.deepEqual(shown, ["now"]);
+assert.ok(Math.abs(pending[0].ms - 1910) < 1, "two seconds of audio, less a small lead");
+player.flush();
+assert.equal(pending[0].cancelled, true, "an interruption drops expressions that were still to come");
+
 const power = (x) => Math.sqrt(x.reduce((a, s) => a + (s / 32767) ** 2, 0) / x.length);
 for (const rate of [48000, 44100, 16000]) {
   const tone = (hz) => {

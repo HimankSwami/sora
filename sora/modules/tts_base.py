@@ -5,7 +5,7 @@ import threading
 import time
 from abc import abstractmethod
 from dataclasses import dataclass, field
-from typing import AsyncIterator, Dict, Optional, Union
+from typing import Any, AsyncIterator, Dict, Optional, Union
 
 from sora.config import resolve
 from sora.kernel.audio import load_wav, pcm_seconds
@@ -16,7 +16,9 @@ log = logging.getLogger(__name__)
 
 @dataclass
 class _Turn:
-    queue: "asyncio.Queue[Union[Clause, str, None]]" = field(default_factory=asyncio.Queue)  # str = cue path
+    # Clause = speak, str = play a cue file, dict = avatar_action, None = end
+    queue: "asyncio.Queue[Union[Clause, str, Dict[str, Any], None]]" = field(default_factory=asyncio.Queue)
+    mood: Optional[Dict[str, Any]] = None   # emotion waiting for its clause's first audio
     stop: threading.Event = field(default_factory=threading.Event)
     task: Optional[asyncio.Task] = None
 
@@ -40,6 +42,9 @@ class TTSBase(VoiceOutput):
 
     def say(self, packet: TurnPacket, clause: Clause) -> None:
         self._turn(packet).queue.put_nowait(clause)
+
+    def act(self, packet: TurnPacket, event: Dict[str, Any]) -> None:
+        self._turn(packet).queue.put_nowait(event)
 
     def cue(self, packet: TurnPacket, path: str) -> None:
         if resolve(path).is_file():
@@ -66,8 +71,23 @@ class TTSBase(VoiceOutput):
         while self._turns:
             self._stop(self._turns.popitem()[1])
 
+    async def _show_clause(self, packet: TurnPacket, turn: _Turn, clause: Clause) -> None:
+        """Expression and caption, sent just before the audio they belong to."""
+        await self._show_mood(packet, turn)
+        await packet.emit({"type": "subtitle_chunk", "text": clause.text, "emotion": clause.emotion, "timed": True})
+
+    async def _show_mood(self, packet: TurnPacket, turn: _Turn) -> None:
+        event, turn.mood = turn.mood, None
+        if event:
+            await packet.emit({**event, "timed": True})
+
     async def _speak(self, packet: TurnPacket, turn: _Turn) -> None:
         while (job := await turn.queue.get()) is not None:
+            if isinstance(job, dict):
+                turn.mood = job
+                if "emotion" not in job:  # a tool pose: it belongs to the wait, not to a clause
+                    await self._show_mood(packet, turn)
+                continue
             try:
                 if isinstance(job, str):
                     rate, pcm = load_wav(str(resolve(job)))
@@ -79,7 +99,9 @@ class TTSBase(VoiceOutput):
             except Exception:
                 log.exception("%s could not speak a clause", self.name)
             if isinstance(job, Clause) and job.start is None:
-                job.start = packet.playback.schedule(0)  # no audio, but the text was shown
+                job.start = packet.playback.schedule(0)  # no audio, so at least show the text
+                await self._show_clause(packet, turn, job)
+        await self._show_mood(packet, turn)
 
     async def _speak_clause(self, packet: TurnPacket, turn: _Turn, clause: Clause) -> None:
         stream = self.synthesize(clause.text, clause.emotion, turn.stop)
@@ -90,6 +112,7 @@ class TTSBase(VoiceOutput):
                 start = packet.playback.schedule(pcm_seconds(pcm, self.sample_rate))
                 if clause.start is None:
                     clause.start = start
+                    await self._show_clause(packet, turn, clause)
                     if "ttfa_ms" not in packet.timings:
                         packet.timings["ttfa_ms"] = packet.elapsed_ms()
                         packet.timings["clause_to_audio_ms"] = round((time.perf_counter() - clause.created) * 1000, 1)

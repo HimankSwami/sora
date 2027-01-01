@@ -2,6 +2,7 @@
 
 const HEADER_BYTES = 8; // little-endian uint32 turn_id, uint32 sample_rate
 const MIC_RATE = 16000;
+const EXPRESSION_LEAD = 0.12; // a face starts to change slightly before the words
 const FIRST_CHUNK_LEAD = 0.03; // seconds of slack so the first chunk is not clipped
 
 export function parseFrame(buffer) {
@@ -19,6 +20,7 @@ export class Player {
     this.context = null;
     this.activeTurnId = null;
     this.sources = new Set();
+    this.timers = new Set();
     this.nextTime = 0;
     this.muted = false;
   }
@@ -65,7 +67,20 @@ export class Player {
     return true;
   }
 
+  /* Runs a callback when the audio queued so far has been heard: now, if nothing is playing. */
+  whenHeard(callback) {
+    const wait = this.context ? this.nextTime - this.context.currentTime - EXPRESSION_LEAD : 0;
+    if (wait <= 0) {
+      callback();
+      return;
+    }
+    const timer = setTimeout(() => { this.timers.delete(timer); callback(); }, wait * 1000);
+    this.timers.add(timer);
+  }
+
   flush() {
+    for (const timer of this.timers) clearTimeout(timer);
+    this.timers.clear();
     for (const source of this.sources) {
       source.onended = null;
       source.stop();

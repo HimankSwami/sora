@@ -50,6 +50,7 @@ def config(tmp_path):
     cfg["system"].update(vram_budget_mb=5200,  # tests check the gate itself, not the configured budget
                          db_path=str(tmp_path / "sora.db"), chroma_path=str(tmp_path / "chroma"),
                          knowledge_path=str(tmp_path / "knowledge"))
+    cfg["avatar"]["path"] = str(tmp_path / "avatar")
     cfg["modules"].update(stt_sensevoice=False, tts_pocket_cpu=False)  # no model files in unit tests
     return cfg
 

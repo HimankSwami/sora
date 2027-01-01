@@ -211,6 +211,34 @@ def test_errors_are_reported_and_recoverable(client):
         assert until(ws, "error")[-1]["code"] == "NO_BRAIN"
 
 
+def test_clear_memory_erases_chats_and_memories_only(client, ollama):
+    hub = client.app.state.hub
+    rag, store = hub.registry.get("rag_engine"), hub.registry.get("session_store")
+    client.post("/api/rag/upload", files={"file": ("keep.md", b"zephyr torque notes")})
+    rag.remember("I work as an engineer.", "old")
+    with connect(client) as ws:
+        for session in ("s1", "s2"):
+            ws.send_json({"type": "chat", "session_id": session, "text": "hello"})
+            until(ws, "turn_done")
+        store.cache_put({"query": "q", "topic": "general", "depth": "quick", "provider": "p", "answer": "", "chunks": []}, 30)
+        say(ws, "long story, I am building a robot arm with my sister Asha")
+        until(ws, "token_delta")
+        gone = client.delete("/api/memory").json()            # while a turn is still running
+        assert gone["memories"] == 1 and gone["messages"] >= 4
+        until(ws, "cancelled")
+        say(ws, "hello")
+        until(ws, "turn_done")
+        assert len(ollama.requests[-1]["messages"]) == 2      # no history reached the model
+    assert client.get("/api/sessions/s2").json()["turns"] == []
+    assert client.get("/api/rag/stats").json() == {"knowledge_chunks": 1, "knowledge_documents": 1, "memory_entries": 0}
+    assert store.cache_get("q", "general", "quick")
+    assert client.delete("/api/memory").status_code == 200    # nothing left to delete is fine
+    client.post("/api/modules/rag_engine/toggle", json={"enabled": False})
+    refused = client.delete("/api/memory")
+    assert refused.status_code == 503 and len(client.get("/api/sessions/s1").json()["turns"]) == 0
+    assert client.delete("/api/memory", headers={"origin": "https://evil.example"}).status_code == 403
+
+
 def test_think_override_reaches_backend(client, ollama):
     with connect(client) as ws:
         for think in (True, False):

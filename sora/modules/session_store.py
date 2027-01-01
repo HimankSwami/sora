@@ -124,6 +124,10 @@ class SessionStore(BaseModule):
         with self.db:
             self.db.execute("DELETE FROM turns WHERE session_id = ?", (session_id,))
 
+    def delete_all_sessions(self) -> int:
+        with self.db:
+            return self.db.execute("DELETE FROM turns").rowcount
+
     # --- web cache ---
     def cache_get(self, query: str, topic: str, depth: str) -> Optional[Dict[str, Any]]:
         row = self.db.execute("SELECT * FROM ephemeral_web_cache WHERE query_hash = ? AND expires_at > ?",

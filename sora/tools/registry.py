@@ -25,6 +25,9 @@ class ToolSpec:
     required: Tuple[str, ...] = ()
     is_slow: Callable[[Dict[str, Any]], bool] = lambda args: False
     filler_cue: Optional[str] = None
+    clip: str = "thinking"             # avatar pose while a slow tool runs
+    offered: Callable[[str], bool] = lambda text: True   # whether the user's message allows this tool
+    hint: str = ""                     # extra context for messages that are offered this tool
     priority: int = 0                  # higher survives the max_active_tools cap
 
     def schema(self) -> Dict[str, Any]:
@@ -71,13 +74,16 @@ class ToolRegistry:
     def is_slow(self, name: str, args: Dict[str, Any]) -> bool:
         return self._tools[name].is_slow(args)
 
-    def schemas(self, limit: int) -> List[Dict[str, Any]]:
-        ranked = sorted(self._tools.values(), key=lambda t: -t.priority)  # stable
+    def schemas(self, limit: int, user_text: str = "") -> List[Dict[str, Any]]:
+        ranked = sorted((t for t in self._tools.values() if t.offered(user_text)), key=lambda t: -t.priority)  # stable
         return [t.schema() for t in ranked[:limit]]
+
+    def hints(self, user_text: str) -> List[str]:
+        return [t.hint for t in self._tools.values() if t.hint and t.offered(user_text)]
 
     async def execute(self, name: str, args: Any, packet: TurnPacket) -> Dict[str, Any]:
         spec = self._tools.get(name)
-        if not spec:
+        if not spec or not spec.offered(packet.user_text):
             return error("UNKNOWN_TOOL", f"No tool named '{name}'.", available=self.names())
         if isinstance(args, dict):
             args = {k: v for k, v in args.items() if v is not None}  # models send null for optional arguments
@@ -92,7 +98,7 @@ class ToolRegistry:
             packet.filler_cue = spec.filler_cue
             if spec.filler_cue:
                 await packet.emit({"type": "filler_cue", "path": spec.filler_cue})  # consumed by the pipeline
-            await packet.emit({"type": "avatar_action", "clip": "thinking", "expression": "neutral", "loop": True})
+            await packet.emit({"type": "avatar_action", "clip": spec.clip, "expression": "neutral", "loop": True})
         try:
             result = await spec.handler(args, packet)
         except Exception as exc:

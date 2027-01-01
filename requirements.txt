@@ -11,6 +11,7 @@ chromadb
 fastembed
 pymupdf
 python-docx
+pillow
 tavily-python
 ddgs
 trafilatura

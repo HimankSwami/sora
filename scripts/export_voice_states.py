@@ -8,8 +8,9 @@ GPT-SoVITS v2ProPlus checkpoints to safetensors folders (the first run downloads
 pretrained helper models into models/voice/gsv/pretrained):
   python scripts/export_voice_states.py gsv my_voice.ckpt my_voice.pth
 
-The filler cue played while slow tools run:
+The filler cues played while slow tools run:
   python scripts/export_voice_states.py cue
+  python scripts/export_voice_states.py cue --name looking --text "Let me take a look."
 """
 import argparse
 import os
@@ -40,14 +41,14 @@ def gsv(gpt: str, sovits: str) -> None:
         print(VOICES / "gsv" / name)
 
 
-def cue(text: str) -> None:
+def cue(text: str, name: str) -> None:
     from pocket_tts import TTSModel
     from sora.config import load_config
     from sora.kernel.audio import to_pcm16
     settings = load_config()["pocket_tts"]
     model = TTSModel.load_model(language=settings["language"])
     audio = model.generate_audio(model.get_state_for_audio_prompt(settings["voice"]), text)
-    target = ROOT / "assets" / "cues" / "checking.wav"
+    target = ROOT / "assets" / "cues" / f"{name}.wav"
     with wave.open(str(target), "wb") as f:
         f.setnchannels(1)
         f.setsampwidth(2)
@@ -65,7 +66,8 @@ if __name__ == "__main__":
     p = commands.add_parser("gsv", help="convert GPT (.ckpt) and SoVITS (.pth) checkpoints")
     p.add_argument("gpt")
     p.add_argument("sovits")
-    p = commands.add_parser("cue", help="generate assets/cues/checking.wav")
+    p = commands.add_parser("cue", help="generate a filler in assets/cues/")
+    p.add_argument("--name", default="checking", choices=["checking", "looking"])
     p.add_argument("--text", default="Let me check that for you.")
     args = vars(parser.parse_args())
     globals()[args.pop("command")](**args)

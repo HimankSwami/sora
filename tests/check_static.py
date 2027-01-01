@@ -18,7 +18,7 @@ def check(label, problems):
 def grep(pattern, *paths):
     files = [f for p in paths for f in ([ROOT / p] if (ROOT / p).is_file() else (ROOT / p).rglob("*"))
              if f.is_file() and f.suffix in {".py", ".js", ".html", ".css", ".yaml", ".json", ".md", ".txt", ".ini"}
-             and f != Path(__file__).resolve()]
+             and f != Path(__file__).resolve() and "vendor" not in f.parts]
     return [f"{f.relative_to(ROOT)}:{n}: {line.strip()[:100]}" for f in files
             for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if re.search(pattern, line)]
 
@@ -32,8 +32,8 @@ check("torch is imported only by the TTS engines", outside(grep(r"^\s*(import|fr
 check("CUDA is used only by the GSV worker", outside(
     grep(r"torch\.cuda|\.cuda\(|\.to\([\"']cuda|device\s*=\s*[\"']cuda", "sora"), WORKER))
 check("the worker does use CUDA (the pattern works)", [] if grep(r"torch\.cuda", WORKER) else ["no match"])
-check("no host audio players or synthesized files", grep(
-    r"\b(aplay|paplay|sounddevice\.)|wave\.open\([^)]*[\"']wb|\.save\(|sf\.write|tempfile|torchaudio\.save", "sora"))
+check("no host audio players or synthesized files", outside(grep(
+    r"\b(aplay|paplay|sounddevice\.)|wave\.open\([^)]*[\"']wb|\.save\(|sf\.write|tempfile|torchaudio\.save", "sora"), "sora/tools/screen_vision.py"))  # saves a JPEG to memory
 check("no secret literals", grep(
     r"tvly-[\w-]{8,}|nvapi-[\w-]{8,}|sk-[A-Za-z0-9]{16,}|(?i:api_key|secret|token)\w*\s*[:=]\s*[\"'][\w-]{20,}[\"']",
     "config.yaml", "sora", "web", "tests", "run.py", "AGENTS.md"))
@@ -42,7 +42,12 @@ check("no deprecated names or ports", grep(r"world_news|\b8080\b|desktop_control
 ignored = subprocess.run(["git", "check-ignore", ".env"], cwd=ROOT, capture_output=True).returncode == 0
 check(".env is git-ignored", [] if ignored else [".env is not ignored"])
 
-js = "\n".join((ROOT / "web" / f).read_text(encoding="utf-8") for f in ("app.js", "audio.js"))
+html = (ROOT / "web/index.html").read_text(encoding="utf-8")
+mapped = re.findall(r'"/static/(vendor/[^"]+)"', html)
+check(f"{len(mapped)} vendored libraries exist and nothing loads from the internet",
+      [m for m in mapped if not (ROOT / "web" / m).exists()] + grep(r"(src|href|from|import\()\s*=?\s*[\"']https?://", "web"))
+
+js = "\n".join((ROOT / "web" / f).read_text(encoding="utf-8") for f in ("app.js", "audio.js", "avatar.js", "motion.js"))
 app = (ROOT / "sora/server/app.py").read_text(encoding="utf-8")
 shape = lambda path: re.sub(r"\$?\{[^}]*\}", "{}", path)
 

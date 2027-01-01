@@ -128,6 +128,13 @@ class RagEngine(BaseModule):
                            embeddings=self.embed_texts([text]),
                            metadatas=[{"session_id": session_id, "created_at": time.time()}])
 
+    def forget_all(self) -> int:
+        """Empty the episodic memory. Knowledge files are not touched."""
+        ids = self.memory.get(include=[])["ids"]
+        if ids:
+            self.memory.delete(ids=ids)
+        return len(ids)
+
     # --- indexing (blocking; call through asyncio.to_thread) ---
     def index_file(self, path: Path) -> int:
         """Index one file. Returns chunks written; 0 when unchanged."""

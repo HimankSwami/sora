@@ -12,7 +12,7 @@ backends:
   llm_backend: "brain_ollama"      # brain_ollama | brain_llamacpp | brain_nim
   stt_backend: "stt_sensevoice"
   tts_backend: "tts_pocket_cpu"    # tts_pocket_cpu | tts_gsv_lite
-  avatar_frontend: "headless"      # Batch C: three_vrm
+  avatar_frontend: "three_vrm"     # switched on and off by modules.avatar_vrm
 
 ollama:
   base_url: "http://127.0.0.1:11434"
@@ -32,9 +32,9 @@ ollama:
 llama_server:
   base_url: "http://127.0.0.1:8081/v1"
   model: "Qwen3.5-4B"
-  mmproj_offload: false            # start llama-server with --no-mmproj-offload
+  num_ctx: 8192
+  mmproj_offload: false            # false = --no-mmproj-offload: vision projector stays in system RAM
   image_max_tokens: 768
-  max_image_tokens_cap: 1024
   reasoning_format: "deepseek"
   sampling: *sampling
 
@@ -68,9 +68,15 @@ stt_sensevoice:
   min_silence_sec: 0.5             # pause that ends an utterance
   max_speech_sec: 20
 
+avatar:
+  path: "models/avatar"            # sora.vrm, plus optional anims/<idle or emotion>.vrma
+
 pocket_tts:
+  est_ram_mb: 1200                 # measured
   language: "english"
-  voice: "alba"                    # used for every emotion without its own state file
+  # Built-in female voices, highest first: cosette (bubbly), azelma (composed), jane, anna, fantine, eve, mary, vera.
+  # After changing it, re-record the fillers: see scripts/export_voice_states.py --help
+  voice: "azelma"                  # used for every emotion without its own state file
 
 gsv_tts_lite:
   gpt_path: "models/voice/gsv/gpt"           # safetensors folder or .ckpt
@@ -115,17 +121,13 @@ modules:
       vscode: ["code"]
       terminal: ["gnome-terminal"]
       files: ["nemo"]
-  screen_vision:                   # Batch C; no implementation registered yet
-    enabled: false
-    device: "cpu"
-    vram_mb: 0
-    max_width: 1280
-    max_height: 720
+  avatar_vrm: true                 # needs models/avatar/sora.vrm: python scripts/download_models.py avatar
+  screen_vision:                   # one screenshot, only when a message asks about the screen
+    enabled: true
+    max_width: 1024                # smaller is faster; larger reads small text better
     jpeg_quality: 80
-    image_max_tokens: 768
-    strip_after_turn: true
+    history_marker: "[Attached screenshot analyzed]"   # saved in chat history instead of the image
     filler_cue_audio: "assets/cues/looking.wav"
-    vrm_state: "looking"
   web_search:
     enabled: true
     device: "cpu"

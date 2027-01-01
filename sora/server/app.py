@@ -20,6 +20,7 @@ from sora.kernel.arbiter import ResourceArbiter
 from sora.kernel.pipeline import PipelineOrchestrator
 from sora.kernel.registry import ModuleRegistry, ModuleRejected
 from sora.kernel.types import BackendError, BaseModule, TurnPacket
+from sora.modules.avatar_vrm import AvatarVRM
 from sora.modules.brain_llamacpp import BrainLlamaCpp
 from sora.modules.brain_nim import BrainNIM
 from sora.modules.brain_ollama import BrainOllama
@@ -34,6 +35,7 @@ from sora.modules.tts_gsv_lite import TTSGsvLite
 from sora.modules.tts_pocket_cpu import TTSPocketCPU
 from sora.tools.desktop_actions import DesktopActions
 from sora.tools.registry import ToolRegistry
+from sora.tools.screen_vision import ScreenVision
 from sora.tools.system import SystemTelemetry
 from sora.tools.web import WebSearch
 
@@ -64,10 +66,12 @@ def build_modules(config: Dict[str, Any], arbiter: ResourceArbiter, tools: ToolR
         BrainNIM(config["nim"], tools, steps),
         WebSearch(modules["web_search"], tools, store, rag),
         DesktopActions(modules["desktop_actions"], tools),
+        ScreenVision(modules["screen_vision"], tools),
         SystemTelemetry(tools, arbiter),
         ClauseParser(emotions),
         TTSPocketCPU(config["pocket_tts"], emotions),
         TTSGsvLite(config["gsv_tts_lite"], emotions),
+        AvatarVRM(resolve(config["avatar"]["path"]), emotions),
         MemoryWorker(store, rag, modules["web_search"]),
         Telemetry(arbiter),
     ]
@@ -94,6 +98,7 @@ class Hub:
         backends = self.config["backends"]
         names.sort(key=lambda n: n == backends["llm_backend"])   # last brain enabled is the active one
         names.sort(key=lambda n: n != backends["tts_backend"])   # first TTS enabled blocks the other
+        names.sort(key=lambda n: bool(self.registry.get(n).required_capabilities))  # these need the brain running
         for name in names:
             try:
                 await self.registry.set_enabled(name, True)
@@ -114,6 +119,14 @@ class Hub:
         module = self.registry.get("telemetry")
         report = module.report() if module and module.loaded else self.arbiter.readings()
         return {"type": "telemetry", **report}
+
+    async def forget(self) -> Dict[str, int]:
+        """Erase all chats and memories. Running turns end first, so none can write itself back."""
+        store, rag = self.require("session_store"), self.require("rag_engine")
+        for connection in list(self.connections):
+            await connection.stop_turn(heard_only=False)
+        await self.pipeline.drain()
+        return {"memories": await asyncio.to_thread(rag.forget_all), "messages": store.delete_all_sessions()}
 
     async def broadcast(self, event: Dict[str, Any]) -> None:
         for connection in list(self.connections):
@@ -355,6 +368,10 @@ def create_app(config: Optional[Dict[str, Any]] = None, modules: Optional[List[B
         hub().require("session_store").delete_session(session_id)
         return Response(status_code=204)
 
+    @app.delete("/api/memory")
+    async def clear_memory():
+        return await hub().forget()
+
     @app.get("/api/rag/stats")
     async def rag_stats():
         return await asyncio.to_thread(hub().require("rag_engine").stats)
@@ -389,6 +406,21 @@ def create_app(config: Optional[Dict[str, Any]] = None, modules: Optional[List[B
     @app.get("/api/emotions")
     async def get_emotions():
         return hub().emotions
+
+    @app.get("/api/avatar")
+    async def avatar_info():
+        return hub().require("avatar_vrm").info()
+
+    @app.get("/api/avatar/model")
+    async def avatar_model():
+        return FileResponse(hub().require("avatar_vrm").model, media_type="model/gltf-binary")
+
+    @app.get("/api/avatar/anims/{name}")
+    async def avatar_animation(name: str):
+        path = hub().require("avatar_vrm").animations().get(name)  # lookup by known name: no path from the client
+        if not path:
+            raise HTTPException(404, f"No animation: {name}")
+        return FileResponse(path, media_type="model/gltf-binary")
 
     @app.websocket("/ws/chat")
     async def chat(ws: WebSocket):

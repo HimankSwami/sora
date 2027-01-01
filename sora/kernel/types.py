@@ -134,6 +134,10 @@ class VoiceOutput(BaseModule):
         """Queue a clause."""
 
     @abstractmethod
+    def act(self, packet: TurnPacket, event: Dict[str, Any]) -> None:
+        """Queue an avatar_action. Re-emit it with "timed": True when its place in the audio comes."""
+
+    @abstractmethod
     def cue(self, packet: TurnPacket, path: str) -> None:
         """Queue a pre-recorded filler, in order with the clauses."""
 
@@ -247,10 +251,16 @@ class BaseLLMBackend(BaseModule):
                 packet.response_text += "\n\n"
                 await packet.emit({"type": "llm_text", "text": "\n\n"})
             messages.append({"role": "assistant", "content": content, "thinking": thinking, "tool_calls": calls})
+            packet.images = []
             for call in calls:
                 result = await self.tools.execute(call["name"], call["arguments"], packet)
                 messages.append({"role": "tool", "tool_call_id": call["id"], "tool_name": call["name"],
                                  "content": json.dumps(result, ensure_ascii=False)})
+            if packet.images and not await self.supports_vision():
+                packet.images = []   # the brain changed since the tool was enabled
+                messages[-1]["content"] = json.dumps({"error": "The active brain cannot see images."})
+            if packet.images:  # a tool captured something: show it to the model for this turn only
+                messages.append({"role": "user", "content": packet.user_text, "images": packet.images})
             grounded = True
         if seconds:
             packet.timings["tok_per_s"] = round(tokens / seconds, 1)

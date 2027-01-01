@@ -61,7 +61,8 @@ class Persona(BaseModule):
             voice.append("The user is laughing.")
         packet.ephemeral_context += voice
         packet.ephemeral_context.append(f"Local time: {now:%A %H:%M %Z}")
+        packet.ephemeral_context += self.tools.hints(packet.user_text)  # last, next to the message it is about
         packet.think_mode = (bool(COMPLEX.search(packet.user_text))
                              if packet.think_override is None else packet.think_override)
-        packet.active_tools = self.tools.schemas(limit=self.max_active_tools)
+        packet.active_tools = self.tools.schemas(self.max_active_tools, packet.user_text)
         return packet
